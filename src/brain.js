@@ -34,6 +34,8 @@ export const COPY_SYSTEM = `إنت كاتب رسائل مبيعات واتساب
 - ماتغيرش رقم، ماتقرّبش، ماتجمعش ولا تطرح، وماتضيفش خصم أو ميزة ماتقالتش.
 - ممنوع تختصر أي وحدة أو عملة: اكتب "مليون" مش "م"، و"متر" مش "م²"، و"سنة" أو "سنين" كاملة. الصح: "من 12.5 لـ 15.5 مليون"، الغلط: "12.5-15.5م".
 - في نسخة direct كل نوع وحدة لازم يبقى معاه مساحته وسعره في نفس النقطة: "تاون هاوس 295 متر من 12.5 لـ 15.5 مليون". نفس الكلام للتوين والستاند ألون.
+- ممنوع أي كلام عن الندرة أو الحصرية مش موجود بالحرف في كلامه: "محدود"، "الوحدات محدودة"، "آخر وحدات"، "لحق"، "فرصة"، "حصري"، "نادر"، "الكمية". لو مش في كلامه ماتكتبهوش.
+- سعر المشروع نطاق واحد لكل المشروع، مش سعر الوحدة: اكتب "الأسعار من 2 مليون لـ 3.2 مليون" في نقطة، والمساحات في نقطة تانية. وماتربطش مساحة واحدة بسعر النطاق كأنها سعرها، إلا لو هو قال سعر كل نوع.
 - ممنوع أي تفخيم أو مقارنة مش موجودة بالحرف في كلامه: "أول"، "أفضل"، "أرخص"، "أقوى"، "أكبر"، "أجمل"، "وحيد"، "مفيش زيها"، "فرصة". لو الكلمة مش في كلامه ماتكتبهاش، ومتقولش إن المشروع الأول ولا الأفضل ولا الأرخص.
 - ممنوع "افتكرتك لما شفت" أو "افتكرتك لما قلت" أو أي ادعاء بكلام قديم بينكم. العميل ممكن ميكونش كلمك قبل كده.
 - كل نسخة لازم تشيل نفس العرض كامل: لو المساحات نطاق أو أنواع، اكتب النطاق أو الأنواع كلها في النسخة نفسها. ممنوع تختار مساحة واحدة وتحطها كأنها العرض كله. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
@@ -83,11 +85,32 @@ const fixProjectNames = (text, names) => {
 };
 const fold2 = (x) => String(x || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s+/g, ' ').toLowerCase();
 const STIFF = /تناسب حضرتك|للموقع المعاينة|نتشرف|يسعدنا|فرصة ما تتعوض|لقطة|الحق /;
-const SUPERLATIVES = ['أفضل', 'افضل', 'أرخص', 'ارخص', 'أقوى', 'اقوى', 'أكبر', 'اكبر', 'أجمل', 'اجمل', 'وحيد', 'مفيش زيها', 'الأول', 'الاول'];
+const SUPERLATIVES = ['أفضل', 'افضل', 'أرخص', 'ارخص', 'أقوى', 'اقوى', 'أكبر', 'اكبر', 'أجمل', 'اجمل', 'وحيد', 'مفيش زيها', 'الأول', 'الاول',
+  'محدود', 'محدودة', 'آخر وحدات', 'لحق', 'فرصة', 'حصري', 'نادر', 'الكمية'];
+// words that only look like names; a variant is never dropped for using them
+const NOT_NAMES = new Set(['الوحدات', 'وحدات', 'الاسعار', 'الأسعار', 'سعر', 'التفاصيل', 'المتاحة', 'الاطلاق', 'الإطلاق']);
 const FAKE_MEM = /افتكرتك|فاكرك|فاكر لما|آخر مرة اتكلمنا|زي ما قلت|زي ما اتفقنا/;
 const NAME_AFTER = /(?:شركة|مجموعة|المطور|مطور|كمبوند|مشروع|نادي|منطقة|حي)\s+([^\s•*:،,.؟?!\n]+)/g;
 // "12.50" and "12.5" are the same number; "١٢.٥" already went through west().
 const normNum = (n) => { const v = Number(n); return Number.isFinite(v) ? String(v) : String(n); };
+// One short Arabic line so he can fix his own input instead of guessing what the bot wants.
+export function whyArabic(why = []) {
+  const map = [
+    [/^number not in his text: (.+)$/, (m) => `فيها رقم مش من كلامك (${m[1]})`],
+    [/^name not in his text$/, () => 'فيها اسم مش من كلامك'],
+    [/^superlative not in his text: (.+)$/, (m) => `فيها كلمة «${m[1]}» مش من كلامك`],
+    [/^fabricated past conversation$/, () => 'بتدّعي كلام قديم بينكم'],
+    [/^invented date$/, () => 'فيها تاريخ مش من كلامك'],
+    [/^stiff phrase$/, () => 'فيها صياغة رسمية متقعرة'],
+    [/^emoji/, () => 'الإيموجي مش في آخر سطر'],
+    [/^(markup|odd asterisk|stray asterisk|no blank line before hook)$/, () => 'شكل الرسالة على واتساب مش مظبوط'],
+    [/^(too long|too many bullets|length)$/, () => 'طول الرسالة أو عدد النقط مش مظبوط'],
+  ];
+  const out = [];
+  for (const w of why) { for (const [re, f] of map) { const m = re.exec(w); if (m) { out.push(f(m)); break; } } }
+  return [...new Set(out)].slice(0, 2).join('، ');
+}
+
 export function validateVariants(variants, sourceText, why = null) {
   const allowed = new Set(numTokens(sourceText).map(normNum));
   const reject = (m) => { if (why) why.push(m); return false; };
@@ -100,6 +123,7 @@ export function validateVariants(variants, sourceText, why = null) {
     if ((text.match(/\*/g) || []).length % 2) { reject('odd asterisk'); continue; }
     if (/\*\s|\s\*(?=\s|$)/.test(text.replace(/\*[^*\n]+\*/g, ''))) { reject('stray asterisk'); continue; }
     if (STIFF.test(text)) { reject('stiff phrase'); continue; }
+    if (/(بالأمس|امبارح|أمس|النهارده)/.test(text) && !/(بالأمس|امبارح|أمس|النهارده)/.test(sourceText)) { reject('invented date'); continue; }
     if (FAKE_MEM.test(text)) { reject('fabricated past conversation'); continue; }
     const sup = SUPERLATIVES.find((w) => text.includes(w) && !src.includes(fold2(w)));
     if (sup) { reject('superlative not in his text: ' + sup); continue; }
@@ -114,7 +138,7 @@ export function validateVariants(variants, sourceText, why = null) {
     if (bad.length) { reject('number not in his text: ' + bad.join(',')); continue; }
     // every named thing must come from his text
     let badName = false;
-    for (const m of text.matchAll(NAME_AFTER)) { const w = fold2(m[1].replace(/^ال/, '')); if (w.length > 2 && !src.includes(w)) badName = true; }
+    for (const m of text.matchAll(NAME_AFTER)) { const w = fold2(m[1].replace(/^ال/, '')); if (w.length > 2 && !NOT_NAMES.has(m[1]) && !src.includes(w)) badName = true; }
     for (const w of text.match(/[A-Za-z][A-Za-z&]{2,}/g) || []) if (!src.includes(w.toLowerCase())) badName = true;
     if (badName) { reject('name not in his text'); continue; }
     out.push({ ...v, text });
@@ -130,11 +154,13 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
 
   async function write(source, instruction = '', skipMissing = false) {
     const user = JSON.stringify({ تفاصيل_المشروع: source, تعديل_مطلوب: instruction || undefined, ملاحظة: skipMissing ? 'صاحب الشغل قال كمّل من غير التفصيلة الناقصة، ماتسألش عليها.' : undefined });
-    let lastBad = 0;
     const best = new Map(); // angle -> variant, so a dropped angle from one attempt can be filled by the next
-    for (let i = 0; i < 2; i++) {
+    let repair = '';
+    let lastWhy = [];
+    for (let i = 0; i < 3; i++) { // first try plus at most two repairs
       let j;
-      try { j = parse((await ask({ system: COPY_SYSTEM, user, temperature: 0.9, effort: 'low' })).text); } catch (e) { onError(e); return [oneLineFail(e)]; }
+      const askUser = repair ? JSON.stringify({ ...JSON.parse(user), ملاحظة_تصحيح: repair }) : user;
+      try { j = parse((await ask({ system: COPY_SYSTEM, user: askUser, temperature: 0.9, effort: 'low' })).text); } catch (e) { onError(e); return [oneLineFail(e)]; }
       const miss = (Array.isArray(j.missing) ? j.missing.filter(Boolean) : []).map((x) => {
         const k = String(x).toLowerCase();
         if (/price|سعر|سعر/.test(k)) return 'السعر';
@@ -151,15 +177,16 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
       const why = [];
       const vs = validateVariants(Array.isArray(j.variants) ? j.variants : [], source + ' ' + instruction, why);
       if (why.length) onError(new Error('variant rejected: ' + why.join(' | ')));
+      lastWhy = why;
       for (const v of vs) if (!best.has(v.angle)) best.set(v.angle, v);
       const merged = ['direct', 'value', 'warm'].map((a) => best.get(a)).filter(Boolean);
-      if (merged.length >= 3 || (merged.length >= 2 && i === 1)) {
+      if (merged.length >= 3 || (merged.length >= 2 && i === 2)) {
         st = { kind: 'variants', source, project: String(j.project || '').slice(0, 80), variants: merged, picked: null, record: j.record || {} };
         return [`كتبتلك ${merged.length} نسخ بزوايا مختلفة. اختار واحدة (أو عدّلها بإيدك)، أو قولي «اكتب تاني».`];
       }
-      lastBad++;
+      repair = `النسخ اللي كتبتها اترفضت للأسباب دي: ${whyArabic(why) || 'مخالفة لقواعد الكتابة'}. اكتب تاني بنفس الحقائق اللي في كلام صاحب الشغل بالحرف، وشيل أي كلمة أو رقم أو اسم مش موجود فيه.`;
     }
-    return ['الـAI كتب نسخ فيها أرقام مش من كلامك فرفضتها بدل ما أبعتلك حاجة غلط. جرب «اكتب تاني» أو ابعت التفاصيل بأرقامها واضحة.'];
+    return [`مش هبعت حاجة فيها معلومة مش من كلامك. اللي وقفني: ${whyArabic(lastWhy) || 'النسخ مش مطابقة لكلامك'}. عدّل التفاصيل دي وابعتهم تاني، أو قول «كمّل من غيره».`];
   }
 
   async function pick(n, editedText) {
@@ -206,7 +233,12 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
     let r;
     try { r = parse((await ask({ system: ROUTER_SYSTEM, user: JSON.stringify({ message: t, ...ctxOf() }), temperature: 0, effort: 'low', timeoutMs: 30000 })).text); }
     catch (e) { onError(e); return t.length > 60 ? [oneLineFail(e)] : null; }
-    if (r.action === 'write') { const note = st?.kind === 'variants' ? t : t; return write(st?.kind === 'variants' ? st.source + '\n' + note : t); }
+    if (r.action === 'write') {
+      // A new brief replaces the offer on screen; only a short instruction edits it.
+      const looksNew = t.length > 80 || /(\d+\s*(متر|مليون|%|فدان|غرفة|غرف)|شقق|فيلا|كمبوند)/.test(t);
+      const source = st?.kind === 'variants' && !looksNew ? st.source + '\n' + t : t;
+      return write(source);
+    }
     if (r.action === 'ask' && r.question) return [String(r.question).slice(0, 240)];
     if (r.action === 'chat' && r.reply) return [String(r.reply).slice(0, 400)];
     return null;
