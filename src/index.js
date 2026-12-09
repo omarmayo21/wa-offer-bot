@@ -30,7 +30,9 @@ manager = createManager({
   onText: async (ctx, text) => { for (const r of await engine.handle(text)) await manager.say(ctx, r); },
   onImages: async (ctx, files, caption) => { for (const r of await engine.handleImages(files, caption)) await manager.say(ctx, r); },
 });
-startQrPage({ config, manager, log });
+let webSerial = Promise.resolve();
+const webChat = (text) => { const run = webSerial.then(() => engine.handle(text)); webSerial = run.catch(() => {}); return run; };
+startQrPage({ config, manager, log, chat: webChat });
 await manager.startAll();
 if (sync) sync.start((text) => manager.notify(text));
 const stop = async () => { log.info('shutting down'); await manager.stopAll(); if (sync) await sync.save(true).catch((e) => log.error(e.message)); process.exit(0); };

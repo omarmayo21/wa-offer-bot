@@ -75,3 +75,21 @@ test('sync fails loudly: alert once per streak, token expiry warning, recovery',
   clock += 86400000; await s.check(notify);
   assert.equal(msgs.filter((m) => /expires in/.test(m)).length, 2, 'expiry warning repeats daily');
 });
+
+test('web chat: token gated, relays to the engine, no engine reply leaks without token', async () => {
+  const port = 39500 + Math.floor(Math.random() * 400);
+  const seen = [];
+  const srv = startQrPage({ config: { qrHost: '0.0.0.0', qrPort: port, inDocker: true, qrToken: 'tk' }, manager: { accounts: new Map() }, log: { info() {}, error() {} }, chat: async (t) => { seen.push(t); return ['رد: ' + t]; } });
+  await new Promise((r) => setTimeout(r, 200));
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await fetch(base + '/chat')).status, 404);
+  assert.equal((await fetch(base + '/chat?t=no', { method: 'POST', body: 'text=hi' })).status, 404);
+  assert.deepEqual(seen, []);
+  const r = await fetch(base + '/chat?t=tk', { method: 'POST', body: 'text=' + encodeURIComponent('<b>hi</b>'), redirect: 'manual' });
+  assert.equal(r.status, 303);
+  const html = await (await fetch(base + '/chat?t=tk')).text();
+  assert.deepEqual(seen, ['<b>hi</b>']);
+  assert.match(html, /&lt;b&gt;hi&lt;\/b&gt;/);
+  assert.match(html, /رد:/);
+  srv.close();
+});

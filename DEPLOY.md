@@ -36,6 +36,8 @@ The session is saved to the encrypted backup within 5 minutes.
 
 Backup alarms: if a backup fails or the GitHub token is rejected, the bot logs it and messages the admin number once; it also warns 14 days before the token expires and logs one status line a day.
 
+Web chat fallback: `https://<service>.onrender.com/chat?t=<QR_TOKEN>` talks to the same bot without WhatsApp (text only, same token gate, in-memory transcript).
+
 ## 5. Keep it awake
 Create a free monitor (for example cron-job.org or UptimeRobot) that requests `https://<service>.onrender.com/health` every 10 minutes.
 
