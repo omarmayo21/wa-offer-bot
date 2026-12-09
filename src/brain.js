@@ -31,7 +31,9 @@ export const COPY_SYSTEM = `إنت كاتب رسائل مبيعات واتساب
 - السؤال الأخير زي ما إنسان بيسأل: "تحب أبعتلك البروشور والوحدات المتاحة؟" أو "أظبطلك معاينة الأسبوع ده؟". ممنوع الكلام الرسمي المتقعر.
 
 قواعد صارمة:
-- ماتغيرش رقم، ماتقرّبش، ماتجمعش ولا تطرح، وماتضيفش خصم أو ميزة ماتقالتش. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
+- ماتغيرش رقم، ماتقرّبش، ماتجمعش ولا تطرح، وماتضيفش خصم أو ميزة ماتقالتش.
+- ممنوع تختصر أي وحدة أو عملة: اكتب "مليون" مش "م"، و"متر" مش "م²"، و"سنة" أو "سنين" كاملة. الصح: "من 12.5 لـ 15.5 مليون"، الغلط: "12.5-15.5م".
+- في نسخة direct كل نوع وحدة لازم يبقى معاه مساحته وسعره في نفس النقطة: "تاون هاوس 295 متر من 12.5 لـ 15.5 مليون". نفس الكلام للتوين والستاند ألون. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
 - كلام مصري طبيعي ومحترم. ممنوع الكليشيهات: "فرصة ما تتعوضش"، "لقطة"، "الحق"، "نقدم لحضرتك"، وأي مبالغة.
 - لو السعر أو الموقع ناقص، ماتخترعوش: رجّع missing.
 
@@ -62,34 +64,52 @@ const looksPick = (t) => {
 };
 const looksMore = (t) => /(اكتب(ها|هم)?\s*(تاني|تانيه|من جديد)|غيرهم|نسخ\s*(تانية|جديدة)|مش\s*عاجب|تاني\b|مرة\s*تانية|جرب\s*غيرها)/.test(t) && t.length < 80;
 
+// "the Malaz offer" must find «ملاذ ڤيلات». Compare consonant skeletons: vowels and h dropped,
+// Arabic letters mapped to Latin, so malaz ~ ملاذ and vilat ~ ڤيلات.
+const AR2LAT = { ب:'b', ت:'t', ث:'t', ج:'g', ح:'h', خ:'k', د:'d', ذ:'z', ر:'r', ز:'z', س:'s', ش:'s', ص:'s', ض:'d', ط:'t', ظ:'z', ع:'a', غ:'g', ف:'f', ق:'k', ك:'k', ل:'l', م:'m', ن:'n', ه:'h', و:'w', ي:'y', ى:'y', ة:'h', ء:'', أ:'a', إ:'a', آ:'a', ڤ:'v', پ:'p', چ:'g', گ:'g' };
+const skeleton = (s) => Array.from(String(s || '')).map((ch) => AR2LAT[ch] ?? ch).join('').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/[aeiouyhw]/g, '');
+// Rewrite a Latin project name he typed ("Malaz") into the saved Arabic name so the engine finds it.
+const fixProjectNames = (text, names) => {
+  const words = String(text).split(/(\s+)/);
+  return words.map((w) => {
+    const sk = skeleton(w);
+    if (sk.length < 3) return w;
+    const hit = names.find((n) => n && !text.includes(n) && skeleton(n).startsWith(sk));
+    return hit || w;
+  }).join('');
+};
 const fold2 = (x) => String(x || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s+/g, ' ').toLowerCase();
 const STIFF = /تناسب حضرتك|للموقع المعاينة|نتشرف|يسعدنا|فرصة ما تتعوض|لقطة|الحق /;
 const NAME_AFTER = /(?:شركة|مجموعة|المطور|مطور|كمبوند|مشروع|نادي|منطقة|حي)\s+([^\s•*:،,.؟?!\n]+)/g;
-export function validateVariants(variants, sourceText) {
-  const allowed = new Set(numTokens(sourceText));
+// "12.50" and "12.5" are the same number; "١٢.٥" already went through west().
+const normNum = (n) => { const v = Number(n); return Number.isFinite(v) ? String(v) : String(n); };
+export function validateVariants(variants, sourceText, why = null) {
+  const allowed = new Set(numTokens(sourceText).map(normNum));
+  const reject = (m) => { if (why) why.push(m); return false; };
   const src = fold2(sourceText);
   const out = [];
   for (const v of variants) {
     const text = String(v?.text || '').trim();
-    if (text.length < 60 || text.length > 1000) continue;
-    if (/https?:\/\//i.test(text) || /^\s*[-#]/m.test(text) || /\*\*/.test(text)) continue;
-    if ((text.match(/\*/g) || []).length % 2) continue;
-    if (/\*\s|\s\*(?=\s|$)/.test(text.replace(/\*[^*\n]+\*/g, ''))) continue;
-    if (STIFF.test(text)) continue;
-    if (/[^\n]\n\*/.test(text)) continue; // the bold hook line needs a blank line before it
+    if (text.length < 60 || text.length > 1000) { reject('length'); continue; }
+    if (/https?:\/\//i.test(text) || /^\s*[-#]/m.test(text) || /\*\*/.test(text)) { reject('markup'); continue; }
+    if ((text.match(/\*/g) || []).length % 2) { reject('odd asterisk'); continue; }
+    if (/\*\s|\s\*(?=\s|$)/.test(text.replace(/\*[^*\n]+\*/g, ''))) { reject('stray asterisk'); continue; }
+    if (STIFF.test(text)) { reject('stiff phrase'); continue; }
+    if (/[^\n]\n\*/.test(text)) { reject('no blank line before hook'); continue; }
     const words = text.replace(/[*•]/g, ' ').split(/\s+/).filter(Boolean).length;
-    if (words > 150) continue;
-    if ((text.match(/^•/gm) || []).length > 4) continue;
+    if (words > 150) { reject('too long'); continue; }
+    if ((text.match(/^•/gm) || []).length > 4) { reject('too many bullets'); continue; }
     const emojis = text.match(/\p{Extended_Pictographic}/gu) || [];
-    if (emojis.length > 1 || /[📱📲📊📈📉☎📞💻]/u.test(text)) continue;
-    if (emojis.length === 1 && !/\p{Extended_Pictographic}\uFE0F?\s*(\n|$)/u.test(text)) continue; // only at the end of a line
-    if (numTokens(text).some((n) => !allowed.has(n))) continue;
+    if (emojis.length > 1 || /[📱📲📊📈📉☎📞💻]/u.test(text)) { reject('emoji'); continue; }
+    if (emojis.length === 1 && !/\p{Extended_Pictographic}\uFE0F?\s*(\n|$)/u.test(text)) { reject('emoji not at line end'); continue; }
+    const bad = numTokens(text).map(normNum).filter((n) => !allowed.has(n));
+    if (bad.length) { reject('number not in his text: ' + bad.join(',')); continue; }
     // every named thing must come from his text
-    let bad = false;
-    for (const m of text.matchAll(NAME_AFTER)) { const w = fold2(m[1].replace(/^ال/, '')); if (w.length > 2 && !src.includes(w)) bad = true; }
-    for (const w of text.match(/[A-Za-z][A-Za-z&]{2,}/g) || []) if (!src.includes(w.toLowerCase())) bad = true;
-    if (bad) continue;
-    out.push({ angle: ANGLES[v.angle] ? v.angle : 'direct', text });
+    let badName = false;
+    for (const m of text.matchAll(NAME_AFTER)) { const w = fold2(m[1].replace(/^ال/, '')); if (w.length > 2 && !src.includes(w)) badName = true; }
+    for (const w of text.match(/[A-Za-z][A-Za-z&]{2,}/g) || []) if (!src.includes(w.toLowerCase())) badName = true;
+    if (badName) { reject('name not in his text'); continue; }
+    out.push({ ...v, text });
   }
   return out;
 }
@@ -160,14 +180,15 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
       const n = looksPick(t); if (n) return pick(n);
       if (looksMore(t)) return write(st.source, 'اكتب نسخ مختلفة تماماً عن اللي فاتت، بزوايا وافتتاحيات جديدة.');
     }
+    // A message carrying phone numbers always belongs to the engine, even mid-flow.
+    const { numbers } = extractPhones(t);
+    if (numbers.length) { st = null; return engine.handle(fixProjectNames(t, store.projects().map((p) => p.name))); }
     if (st?.kind === 'need') {
       const skip = /(كمل|كمّل)\s*(من\s*)?غير/.test(t);
       const src = skip ? st.source : st.source + '\n' + t;
       return write(src, '', skip);
     }
     if (engine.session) return null; // a send is in progress: the engine handles answers
-    const { numbers } = extractPhones(t);
-    if (numbers.length) return null;
     if (CMD.test(t)) return null; // plain commands (السجل, الحالة, ...) go straight to the engine
     let r;
     try { r = parse((await ask({ system: ROUTER_SYSTEM, user: JSON.stringify({ message: t, ...ctxOf() }), temperature: 0, effort: 'low', timeoutMs: 30000 })).text); }

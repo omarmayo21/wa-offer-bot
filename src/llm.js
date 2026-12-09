@@ -50,10 +50,16 @@ export function createLLM(cfg, fetchImpl = globalThis.fetch, now = () => Date.no
         const body = { temperature, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
         const re = reasoningFor(p.name, model);
         if (re) body.reasoning_effort = re === 'minimal' ? 'minimal' : effort;
-        try {
-          return { text: await once(p, model, body, ms), model, provider: p.name };
-        } catch (e) {
-          errs.push(`${p.name}/${model}: ${e.name === 'AbortError' ? 'timeout' : e.message}`);
+        // A 429 on a free tier is usually the per-minute token window: wait it out once before moving on.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            return { text: await once(p, model, body, ms), model, provider: p.name };
+          } catch (e) {
+            const wait = e.status === 429 ? [2500, 7000, 0][attempt] : 0;
+            if (wait && now() - t00 + wait < totalCap) { await pause(wait); continue; }
+            errs.push(`${p.name}/${model}: ${e.name === 'AbortError' ? 'timeout' : e.message}`);
+            break;
+          }
         }
       }
     }
