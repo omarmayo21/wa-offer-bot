@@ -17,6 +17,9 @@ export function createStore(config) {
 
   let projects = readJson('projects.json', []);
   let settings = readJson('settings.json', { dryRun: config.dryRunDefault, accountRule: { mode: 'fixed', label: config.accounts[0] }, rotateIndex: -1 });
+  const DEFAULT_NAMES = ['My Business', 'B&B', 'Line 3'];
+  if (!settings.accountNames) settings.accountNames = Object.fromEntries(config.accounts.map((l, i) => [l, DEFAULT_NAMES[i] || l]));
+  if (!settings.caps) settings.caps = {};
   let samples = readJson('samples.json', []);
   const logFile = file('logs/sent.jsonl');
   let log = [];
@@ -50,6 +53,15 @@ export function createStore(config) {
       saveProjects();
       return p;
     },
+    renameProject(id, name) { const p = projects.find((x) => x.id === id); if (p) { p.name = name.trim(); p.updatedAt = new Date().toISOString(); saveProjects(); } return p; },
+    removeImage(id, fname) {
+      const p = projects.find((x) => x.id === id);
+      if (!p || !p.images.includes(fname)) return false;
+      fs.rmSync(path.join(mediaDir, id, fname), { force: true });
+      p.images = p.images.filter((f) => f !== fname); saveProjects(); return true;
+    },
+    entries: (n = 100) => log.slice(-n).reverse(),
+    mediaFile: (id, f) => path.join(mediaDir, id, f),
     deleteProject(id) {
       projects = projects.filter((p) => p.id !== id);
       saveProjects();

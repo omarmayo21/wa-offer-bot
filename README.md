@@ -8,23 +8,16 @@ It links to your WhatsApp as a linked device (like WhatsApp Web), so clients see
 
 ## How you use it
 
-Open your own "message yourself" chat on a paired number (or message the bot from a number listed in `ADMIN_NUMBERS`). Everything else is ignored.
+The web dashboard is the only interface. There is no WhatsApp admin chat: the bot ignores every incoming WhatsApp message and never reads your chats. Do not look for commands in WhatsApp.
 
-| You say | What happens |
-|---|---|
-| `ابعت عرض كومباوند النخيل لـ 01012345678 اسمه أحمد` | Bot shows what it already knows about the project, asks only for what is missing, shows the exact message |
-| `كومباوند النخيل` (just the name) | Bot recaps the project and asks who to send to |
-| `تمام` / `ok` | Sends it (after a random delay). Dry-run mode shows what would be sent without sending |
-| `السعر 3 مليون` / `خليها أقصر` / `النص: ...` | Edit the price, reword with AI, or dictate your own text; the draft is re-shown |
-| `من رقم 2` / `from second` | Send from that number (one number per send) |
-| send photos with the project name as caption | Stored with the project; every later send for it attaches them automatically |
-| `المشاريع`, `تفاصيل X`, `احفظ مشروع X: السعر.. الموقع.. الموعد..`, `امسح مشروع X`, `امسح صور X` | Project library |
-| `ثبت الصياغة X: يا {name}، عرض ...` | Pin your own wording for a project (used verbatim, `{name} {price} {location} {deadline}` filled in) |
-| `افتراضي رقم 2`, `بالتناوب`, `الارقام` | Which number sends by default / rotate between numbers / list numbers |
-| `سجل` or `سجل second` | What went out, when, to whom, exact text |
-| `حالة`, `اقفل وضع التجربة`, `شغل وضع التجربة`, `وقف`, `مساعدة` | Status, dry-run off/on, cancel queued messages, help |
+Open `https://<host>/?t=<QR_TOKEN>`, enter the dashboard password. The page has:
+- **Chat** at the top. Type, for example: `from B&B send the Murooj offer to these numbers: 0101... 0102...` or `from My Business send the Murooj offer to 01012345678 name Sara`. The bot resolves the number by its name, finds the offer in the library, reads the phone numbers from the sentence, and shows a **confirmation card** (sending number, offer, number of recipients, first line, images). Nothing is sent until you press Confirm. Arabic or English.
+- **Numbers**: each WhatsApp number with an editable name, its state (Connected, Needs pairing, Disconnected), a daily cap, and pairing by 8-digit code (phone only) or QR.
+- **Offers**: the library. Edit the name, price, location, valid-until, details, an optional fixed message text (sent exactly, `{name}` is filled in) and upload or remove images. Images are attached automatically on every send of that offer.
+- **Sent log**: which number, to whom, which offer, when, result.
+- **Test mode** switch, always visible, ON by default. Stop queue button.
 
-English works too (`send project Palm to 0101... name Sara`, `log`, `dry run off`).
+Bulk lists: several numbers in one request get one shared text without names (names are only asked for 1 to 3 recipients, and only when the text uses `{name}`). Each number has its own queue, a random 45-120 s delay between messages, and its own daily cap; a request larger than the remaining cap is refused on the card.
 
 ## What is AI and what is fixed
 
@@ -35,8 +28,8 @@ English works too (`send project Palm to 0101... name Sara`, `log`, `dry run off
 
 ## Safety built in
 
-- Dry-run is ON the first time. Turn it off in chat (`اقفل وضع التجربة`).
-- Only numbers you typed in the current request are ever messaged; max `MAX_PER_REQUEST` (5) per request; no groups, no lists.
+- Test mode (dry-run) is ON the first time. Turn it off with the switch on the dashboard.
+- Only numbers you typed or pasted in the current request are ever messaged; at most `MAX_PER_REQUEST` (200) per request; no groups, no scraping, nothing sent without the Confirm button.
 - Daily cap per number (`DAILY_CAP`, default 10; change it in `.env`), random 45-120 s between messages from the same number, typing indicator, and a check that the number is on WhatsApp.
 - Logs: `data/logs/<account>.log` (readable), `data/logs/all.log`, `data/logs/sent.jsonl` (machine readable).
 
@@ -48,8 +41,8 @@ cp .env.example .env        # edit ACCOUNTS, add LLM_API_KEY if you have one
 node src/index.js
 ```
 
-Pairing: open http://localhost:3000 (or scan the QR printed in the terminal): WhatsApp > Settings > Linked devices > Link a device. Each account in `ACCOUNTS` shows its own QR. Sessions are saved in `data/auth/<account>/`, so a restart does not ask for a QR again. Keep `data/` private and backed up. `data/auth/` holds your WhatsApp session credentials: anyone with a copy can act as your number, so never put `data/` in a public place or a shared repo. On every start the bot loads the saved sessions from `data/auth/`, so normal restarts and updates need no QR; you only re-pair if WhatsApp invalidates the session (the bot then reports `logged-out` and shows a fresh QR after you delete that account's folder).
+Dashboard: http://localhost:3000/?t=<QR_TOKEN> (set `QR_TOKEN` and `DASHBOARD_PASSWORD` in `.env`, or leave `QR_HOST` as 127.0.0.1 for local use and set a password). Pairing: WhatsApp > Settings > Linked devices > Link a device (QR or code). Each account in `ACCOUNTS` shows its own QR. Sessions are saved in `data/auth/<account>/`, so a restart does not ask for a QR again. Keep `data/` private and backed up. `data/auth/` holds your WhatsApp session credentials: anyone with a copy can act as your number, so never put `data/` in a public place or a shared repo. On every start the bot loads the saved sessions from `data/auth/`, so normal restarts and updates need no QR; you only re-pair if WhatsApp invalidates the session (the bot then reports `logged-out` and shows a fresh QR after you delete that account's folder).
 
-Tests: `npm test` (18 tests, no network needed).
+Tests: `npm test` (30 tests, no network needed).
 
 Going live on a server: see `DEPLOY.md`.

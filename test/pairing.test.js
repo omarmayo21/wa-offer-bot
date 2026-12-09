@@ -1,51 +1,101 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startQrPage } from '../src/qrpage.js';
 import { createSync } from '../src/sync.js';
 
-function fakeAccount() {
-  const a = { label: 'main', status: 'waiting-for-scan', number: '', qr: '', asks: 0, code: '', codeAt: 0 };
-  a.requestCode = async (n) => {
-    const d = String(n).replace(/\D/g, '');
-    if (!/^\d{8,15}$/.test(d)) throw new Error('bad number');
-    if (++a.asks > 3) throw new Error('Too many code requests. Wait 10 minutes.');
-    a.code = 'ABCD1234'; a.codeAt = Date.now();
-  };
-  a.activeCode = () => (a.code && Date.now() - a.codeAt < 120000 ? a.code : '');
-  return a;
-}
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startDashboard } from '../src/dashboard.js';
+import { createStore } from '../src/store.js';
 
-test('pairing page: token gate, code request, rate limit', async () => {
-  const acc = fakeAccount();
-  const port = 39000 + Math.floor(Math.random() * 500);
-  const cfg = { qrHost: '0.0.0.0', qrPort: port, inDocker: true, qrToken: 'secret-token' };
-  const srv = startQrPage({ config: cfg, manager: { accounts: new Map([['main', acc]]) }, log: { info() {}, error() {} } });
+function setup(over = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd-'));
+  const config = { dataDir: dir, accounts: ['main', 'bb'], dryRunDefault: true, timezone: 'Africa/Cairo', capFor: () => 10, qrHost: '0.0.0.0', qrPort: 39000 + Math.floor(Math.random() * 900), qrToken: 'tok', dashboardPassword: 'pw-123', ...over };
+  const store = createStore(config);
+  const acc = (label, status) => ({ label, status, number: '', qr: '', requestCode: async (n) => { if (!/^\d{8,15}$/.test(String(n))) throw new Error('bad number'); acc.asked = n; }, activeCode: () => '' });
+  const manager = { accounts: new Map([['main', acc('main', 'connected')], ['bb', acc('bb', 'waiting-for-scan')]]) };
+  const sender = { cap: () => 10, usedToday: () => 0, pending: () => 0, pendingTotal: () => 0, cancelAll: () => 0 };
+  const seen = [];
+  const engine = { card: () => null };
+  const srv = startDashboard({ config, manager, store, sender, engine, notices: [], log: { info() {}, error() {} }, chat: async (t, m) => { seen.push(m || t); return ['ok: ' + (m || t)]; } });
+  return { config, store, srv, seen, base: `http://127.0.0.1:${config.qrPort}`, manager };
+}
+const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
+const post = (base, p, body, cookie) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'dash', cookie }, body: JSON.stringify(body) });
+
+test('dashboard: token + password gates, api needs a session', async () => {
+  const { srv, base, seen } = setup();
   await new Promise((r) => setTimeout(r, 200));
-  const base = `http://127.0.0.1:${port}`;
-  assert.equal((await fetch(base + '/')).status, 404);
-  assert.equal((await fetch(base + '/?t=wrong')).status, 404);
-  assert.equal((await fetch(base + '/pair?t=wrong', { method: 'POST', body: 'label=main&number=201001234567' })).status, 404);
+  assert.equal((await fetch(base + '/')).status, 404, 'no token');
+  assert.equal((await fetch(base + '/?t=bad')).status, 404);
   assert.equal((await fetch(base + '/health')).status, 200);
-  let html = await (await fetch(base + '/?t=secret-token')).text();
-  assert.match(html, /Get pairing code/);
-  const post = (n) => fetch(base + '/pair?t=secret-token', { method: 'POST', body: `label=main&number=${n}`, redirect: 'manual' });
-  assert.equal((await post('201001234567')).status, 303);
-  html = await (await fetch(base + '/?t=secret-token')).text();
-  assert.match(html, /ABCD-1234/);
-  const bad = await post('12');
-  assert.match(bad.headers.get('location'), /m=bad/);
-  await post('201001234567'); await post('201001234567');
-  const lim = await post('201001234567');
-  assert.match(decodeURIComponent(lim.headers.get('location')), /Too many/);
-  acc.codeAt = Date.now() - 130000;
-  html = await (await fetch(base + '/?t=secret-token')).text();
-  assert.doesNotMatch(html, /ABCD-1234/);
+  assert.equal((await fetch(base + '/api/state')).status, 401);
+  assert.equal((await post(base, '/api/chat', { text: 'hi' })).status, 401);
+  assert.deepEqual(seen, []);
+  assert.match(await (await fetch(base + '/?t=tok')).text(), /type="password"/);
+  const bad = await fetch(base + '/login?t=tok', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=nope', redirect: 'manual' });
+  assert.equal(bad.status, 401);
+  assert.equal((await fetch(base + '/login?t=bad', { method: 'POST', body: 'password=pw-123', redirect: 'manual' })).status, 404, 'token needed even with right password');
+  const ok = await fetch(base + '/login?t=tok', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=pw-123', redirect: 'manual' });
+  assert.equal(ok.status, 303);
+  const ck = cookieOf(ok);
+  assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
+  assert.match(await (await fetch(base + '/', { headers: { cookie: ck } })).text(), /Sent log/);
+  const st = await (await fetch(base + '/api/state', { headers: { cookie: ck } })).json();
+  assert.equal(st.dryRun, true, 'dry-run is on by default');
+  assert.deepEqual(st.accounts.map((a) => a.name), ['My Business', 'B&B']);
+  assert.equal(st.accounts[1].statusText, 'Needs pairing');
+  assert.equal((await fetch(base + '/api/state', { headers: { cookie: 'sid=' + 'a'.repeat(48) } })).status, 401);
+  assert.equal((await fetch(base + '/api/chat', { method: 'POST', headers: { cookie: ck }, body: '{}' })).status, 400, 'csrf header required');
   srv.close();
 });
 
-test('QR page refuses to start publicly without a token', () => {
-  const srv = startQrPage({ config: { qrHost: '0.0.0.0', qrPort: 39999, inDocker: true, qrToken: '' }, manager: { accounts: new Map() }, log: { info() {}, error() {} } });
-  assert.equal(srv, null);
+test('dashboard: login is locked after 5 wrong passwords', async () => {
+  const { srv, base } = setup();
+  await new Promise((r) => setTimeout(r, 200));
+  const bad = () => fetch(base + '/login?t=tok', { method: 'POST', body: 'password=x', redirect: 'manual' });
+  for (let i = 0; i < 5; i++) assert.equal((await bad()).status, 401);
+  assert.equal((await bad()).status, 429);
+  const good = await fetch(base + '/login?t=tok', { method: 'POST', body: 'password=pw-123', redirect: 'manual' });
+  assert.equal(good.status, 429, 'even the right password is refused while locked');
+  srv.close();
+});
+
+test('dashboard: refuses to start without token or password', () => {
+  assert.equal(setup({ qrToken: '' }).srv, null);
+  assert.equal(setup({ dashboardPassword: '' }).srv, null);
+});
+
+test('dashboard: chat, names, caps, pairing, dry-run, offers', async () => {
+  const { srv, base, seen, store } = setup();
+  await new Promise((r) => setTimeout(r, 200));
+  const ok = await fetch(base + '/login?t=tok', { method: 'POST', body: 'password=pw-123', redirect: 'manual' });
+  const ck = cookieOf(ok);
+  assert.equal((await post(base, '/api/chat', { text: 'from B&B send X to 01012345678' }, ck)).status, 200);
+  await post(base, '/api/chat/confirm', {}, ck);
+  assert.deepEqual(seen, ['from B&B send X to 01012345678', 'confirm']);
+  assert.equal((await post(base, '/api/account', { label: 'bb', name: 'Bulk 1', cap: 40 }, ck)).status, 200);
+  assert.equal(store.settings.accountNames.bb, 'Bulk 1');
+  assert.equal(store.settings.caps.bb, 40);
+  assert.equal((await post(base, '/api/account', { label: 'bb', name: 'my business', cap: 40 }, ck)).status, 400, 'duplicate name');
+  assert.equal((await post(base, '/api/account', { label: 'bb', name: 'X', cap: 9999 }, ck)).status, 400);
+  assert.equal((await post(base, '/api/pair', { label: 'bb', number: '12' }, ck)).status, 400);
+  assert.equal((await post(base, '/api/pair', { label: 'bb', number: '201001234567' }, ck)).status, 200);
+  assert.equal((await post(base, '/api/dry', { on: false }, ck)).status, 200);
+  assert.equal(store.settings.dryRun, false);
+  assert.equal((await post(base, '/api/project', { name: 'Murooj', price: '2M', location: 'Cairo', deadline: '1 Jan', details: '', phrasing: 'hi {name}' }, ck)).status, 200);
+  const p = store.projects()[0];
+  assert.equal(p.phrasing, 'hi {name}');
+  assert.equal((await post(base, '/api/project', { id: p.id, name: 'Murooj 2', price: '3M' }, ck)).status, 200);
+  assert.equal(store.projects().length, 1);
+  assert.equal(store.projects()[0].name, 'Murooj 2');
+  assert.equal((await post(base, '/api/project/image', { id: p.id, mime: 'image/png', data: Buffer.from('x').toString('base64') }, ck)).status, 200);
+  assert.equal((await post(base, '/api/project/image', { id: p.id, mime: 'text/html', data: 'eA==' }, ck)).status, 400);
+  const r = await fetch(base + '/media/' + p.id + '/' + store.projects()[0].images[0], { headers: { cookie: ck } });
+  assert.equal(r.status, 200);
+  assert.equal((await fetch(base + '/media/' + p.id + '/' + store.projects()[0].images[0])).status, 401);
+  assert.equal((await fetch(base + '/media/..%2F..%2Fsettings.json', { headers: { cookie: ck } })).status, 404);
+  srv.close();
 });
 
 test('sync fails loudly: alert once per streak, token expiry warning, recovery', async () => {
@@ -74,22 +124,4 @@ test('sync fails loudly: alert once per streak, token expiry warning, recovery',
   assert.ok(msgs.some((m) => /works again/.test(m)));
   clock += 86400000; await s.check(notify);
   assert.equal(msgs.filter((m) => /expires in/.test(m)).length, 2, 'expiry warning repeats daily');
-});
-
-test('web chat: token gated, relays to the engine, no engine reply leaks without token', async () => {
-  const port = 39500 + Math.floor(Math.random() * 400);
-  const seen = [];
-  const srv = startQrPage({ config: { qrHost: '0.0.0.0', qrPort: port, inDocker: true, qrToken: 'tk' }, manager: { accounts: new Map() }, log: { info() {}, error() {} }, chat: async (t) => { seen.push(t); return ['رد: ' + t]; } });
-  await new Promise((r) => setTimeout(r, 200));
-  const base = `http://127.0.0.1:${port}`;
-  assert.equal((await fetch(base + '/chat')).status, 404);
-  assert.equal((await fetch(base + '/chat?t=no', { method: 'POST', body: 'text=hi' })).status, 404);
-  assert.deepEqual(seen, []);
-  const r = await fetch(base + '/chat?t=tk', { method: 'POST', body: 'text=' + encodeURIComponent('<b>hi</b>'), redirect: 'manual' });
-  assert.equal(r.status, 303);
-  const html = await (await fetch(base + '/chat?t=tk')).text();
-  assert.deepEqual(seen, ['<b>hi</b>']);
-  assert.match(html, /&lt;b&gt;hi&lt;\/b&gt;/);
-  assert.match(html, /رد:/);
-  srv.close();
 });

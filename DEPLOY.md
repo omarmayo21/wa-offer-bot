@@ -15,9 +15,9 @@ Create an empty PRIVATE GitHub repo (for example `wa-offer-bot-data`) and a toke
 |---|---|
 | `GEMINI_API_KEY` | key from Google AI Studio (free) |
 | `GEMINI_MODEL` | optional, default `gemini-3.8-flash`; `gemini-3.5-flash-lite` is a lighter option |
-| `ADMIN_NUMBERS` | your own number(s), digits only, comma separated |
-| `ACCOUNTS` | account labels, e.g. `main,second` |
-| `QR_TOKEN` | long random string; the pairing page only opens with `?t=<QR_TOKEN>` |
+| `ACCOUNTS` | three internal labels, e.g. `main,bb,third` (names shown in the dashboard are editable there) |
+| `DASHBOARD_PASSWORD` | the dashboard password (long, random) |
+| `QR_TOKEN` | long random string; the dashboard login page only opens with `?t=<QR_TOKEN>` |
 | `DATA_ENCRYPTION_KEY` | long random string; lose it and the backup is unreadable |
 | `SYNC_GITHUB_TOKEN` | token from step 1 |
 | `SYNC_GITHUB_REPO` | `owner/repo` of the private backup repo |
@@ -29,14 +29,14 @@ Optional: `DAILY_CAP`, `DELAY_MIN_S`, `DELAY_MAX_S`, `SYNC_INTERVAL_MIN` (defaul
 Render > New > Web Service > Public Git Repository > this repo > Runtime Docker > Instance type Free > add the variables > Deploy. Render sets `PORT` itself.
 
 ## 4. Pair WhatsApp
-Open `https://<service>.onrender.com/?t=<QR_TOKEN>`.
-- Phone only (no second screen): under the account, type the phone number you are linking (country code, digits only) and press "Get pairing code". On that phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, then type the 8-character code. The code is valid about 2 minutes. At most 3 requests per account per 10 minutes.
-- With a second screen: scan the QR shown under the account.
+Open `https://<service>.onrender.com/?t=<QR_TOKEN>`, log in with the password. Under Numbers, for each number that says "Needs pairing":
+- Phone only: type the phone number you are linking (country code, digits only), press "Get 8-digit code". On that phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, type the code. The code lasts about 2 minutes; 3 requests per number per 10 minutes.
+- With a second screen: open "Or scan a QR".
 The session is saved to the encrypted backup within 5 minutes.
 
-Backup alarms: if a backup fails or the GitHub token is rejected, the bot logs it and messages the admin number once; it also warns 14 days before the token expires and logs one status line a day.
+Backup alarms: if a backup fails or the GitHub token is rejected, an alert appears at the top of the dashboard (and in the log), plus a warning 14 days before the token expires and one status log line a day.
 
-Web chat fallback: `https://<service>.onrender.com/chat?t=<QR_TOKEN>` talks to the same bot without WhatsApp (text only, same token gate, in-memory transcript).
+Login is limited to 5 wrong passwords per 10 minutes.
 
 ## 5. Keep it awake
 Create a free monitor (for example cron-job.org or UptimeRobot) that requests `https://<service>.onrender.com/health` every 10 minutes.

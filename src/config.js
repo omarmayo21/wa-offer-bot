@@ -22,19 +22,19 @@ export function loadConfig(env = process.env) {
   return {
     dataDir: path.resolve(env.DATA_DIR || './data'),
     accounts: labels,
-    adminNumbers: (env.ADMIN_NUMBERS || '').split(',').map(digits).filter(Boolean),
     capFor: (label) => num('DAILY_CAP_' + label.toUpperCase().replace(/\W/g, '_'), defaultCap),
     delayMin: num('DELAY_MIN_S', 45),
     delayMax: num('DELAY_MAX_S', 120),
     firstDelayMin: num('FIRST_DELAY_MIN_S', 8),
     firstDelayMax: num('FIRST_DELAY_MAX_S', 20),
     dryDelayMs: [1000, 3000],
-    maxPerRequest: num('MAX_PER_REQUEST', 5),
+    maxPerRequest: num('MAX_PER_REQUEST', 200),
     timezone: env.TIMEZONE || 'Africa/Cairo',
     dryRunDefault: (env.DRY_RUN_DEFAULT ?? 'true').toLowerCase() !== 'false',
     qrHost: env.QR_HOST || '127.0.0.1',
     qrPort: num('PORT', num('QR_PORT', 3000)),
     qrToken: env.QR_TOKEN || '',
+    dashboardPassword: env.DASHBOARD_PASSWORD || '',
     sync: env.SYNC_GITHUB_TOKEN && env.SYNC_GITHUB_REPO && env.DATA_ENCRYPTION_KEY
       ? { token: env.SYNC_GITHUB_TOKEN, repo: env.SYNC_GITHUB_REPO, path: env.SYNC_PATH || 'backup.bin', key: env.DATA_ENCRYPTION_KEY, intervalMs: num('SYNC_INTERVAL_MIN', 5) * 60000 }
       : null,

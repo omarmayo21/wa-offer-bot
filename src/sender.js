@@ -7,7 +7,7 @@ export function createSender({ store, config, transport, notify = () => {}, slee
   const between = (a, b) => a + rand() * (b - a);
 
   const api = {
-    cap: (label) => config.capFor(label),
+    cap: (label) => store.settings.caps?.[label] ?? config.capFor(label),
     usedToday: (label) => store.liveSentToday(label, now()),
     pending: (label) => q(label).jobs.filter((j) => !j.cancelled).length,
     remaining: (label) => api.cap(label) - api.usedToday(label) - api.pending(label),

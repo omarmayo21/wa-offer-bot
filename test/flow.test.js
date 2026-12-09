@@ -133,3 +133,36 @@ test('English commands work, edit loop re-drafts, pinned wording used verbatim',
   out = await r.say('send project Palm to 01012345678 name Sara');
   assert.match(out, /يا Sara، عرض بالم النهاردة ب 3\.5M في October لحد Jan 20/);
 });
+
+test('bulk: "from B&B send the offer to N numbers" resolves the number by its name, no names asked, one shared text, card, caps respected', async () => {
+  const r = rig({ accountsInfo: [{ label: 'main', name: 'My Business', status: 'connected', number: '201000000001' }, { label: 'bb', name: 'B&B', status: 'connected', number: '201000000002' }] });
+  r.store.upsertProject('Murooj', { price: '2M', location: 'Cairo', deadline: '1 Jan', phrasing: 'أهلاً، عرض {project} متاح. السعر {price} في {location}.' });
+  const nums = Array.from({ length: 12 }, (_, i) => '010123456' + String(10 + i)).join(' ');
+  const out = await r.say(`from B&B send the Murooj offer to these numbers: ${nums}`);
+  assert.doesNotMatch(out, /name|اسم العميل/i);
+  const card = r.engine.card();
+  assert.equal(card.account, 'B&B');
+  assert.equal(card.recipients, 12);
+  assert.equal(card.offer, 'Murooj');
+  assert.match(card.firstLine, /عرض Murooj/);
+  assert.equal(card.dryRun, true);
+  await r.engine.confirm();
+  await r.idle();
+  assert.equal(r.store.recentLog(50).length, 12);
+  assert.ok(r.store.recentLog(50).every((l) => /from: bb/.test(l)));
+});
+
+test('single client from the main line by its name; live send; cap stops the rest', async () => {
+  const r = rig({ env: { DAILY_CAP: '2' }, accountsInfo: [{ label: 'main', name: 'My Business', status: 'connected', number: '201000000001' }, { label: 'bb', name: 'B&B', status: 'connected', number: '201000000002' }] });
+  r.store.upsertProject('Murooj', { price: '2M', location: 'Cairo', deadline: '1 Jan', phrasing: 'hello {name}, {project}' });
+  r.store.setSettings({ dryRun: false });
+  await r.say('from My Business send the Murooj offer to 01012345678 name Sara');
+  assert.equal(r.engine.card().account, 'My Business');
+  await r.engine.confirm(); await r.idle();
+  assert.equal(r.sent.length, 1);
+  assert.equal(r.sent[0].label, 'main');
+  assert.equal(r.sent[0].text, 'hello Sara, Murooj');
+  const nums = '01012345671 01012345672 01012345673 01012345674';
+  await r.say(`from B&B send the Murooj offer to ${nums}`);
+  assert.ok(r.engine.card().errors.length, 'cap of 2 blocks 4 recipients and the card says so');
+});

@@ -40,10 +40,19 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const ORD = { الاول: 1, الاولاني: 1, اول: 1, first: 1, التاني: 2, التانيه: 2, تاني: 2, second: 2, التالت: 3, تالت: 3, third: 3 };
     const byLabel = list.find((a) => fold(a.label).replace(/[^\p{L}\p{N}]/gu, '') === r);
     if (byLabel) return byLabel.label;
+    const byName = list.find((a) => a.name && fold(a.name).replace(/[^\p{L}\p{N}]/gu, '') === r);
+    if (byName) return byName.label;
     if (/^\d$/.test(r) && list[+r - 1]) return list[+r - 1].label;
     if (ORD[r] && list[ORD[r] - 1]) return list[ORD[r] - 1].label;
     if (/^\d{3,}$/.test(r)) { const m = list.filter((a) => a.number && a.number.endsWith(r)); if (m.length === 1) return m[0].label; }
     return null;
+  }
+  // A number's display name typed anywhere in the sentence ("from B&B ...") picks that number.
+  function mentionedAccount(text) {
+    const norm = (s) => ' ' + fold(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+    const hay = norm(text);
+    const hits = accounts.list().filter((a) => a.name && norm(a.name).trim().length >= 2 && hay.includes(norm(a.name)));
+    return hits.length === 1 ? hits[0].label : null;
   }
   const resolveRefs = (refs) => { for (const r of refs || []) { const l = resolveAccount(r); if (l) return l; } return null; };
 
@@ -134,8 +143,9 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const m = [];
     if (!session.name) m.push('project');
     if (!session.recipients.length) m.push('recipients');
-    for (const k of ['price', 'location', 'deadline']) if (!session.fields[k]) m.push(k);
-    session.recipients.forEach((r, i) => { if (!r.name) m.push('name' + (i + 1)); });
+    if (!sessProject()?.phrasing) for (const k of ['price', 'location', 'deadline']) if (!session.fields[k]) m.push(k);
+    const ph = sessProject()?.phrasing;
+    if (session.recipients.length <= 3 && !(ph && !ph.includes('{name}'))) session.recipients.forEach((r, i) => { if (!r.name) m.push('name' + (i + 1)); });
     return m;
   }
   function applyFields(act) {
@@ -183,8 +193,13 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
   async function makeDrafts(instruction = null) {
     const p = sessProject();
     const out = [];
+    let shared = null;
     for (let i = 0; i < session.recipients.length; i++) {
       const r = session.recipients[i];
+      if (!r.name && !session.customText && !instruction) { // nameless bulk: one text for everyone
+        if (!shared) { const w = await writer.write({ name: '', project: session.name, ...session.fields, phrasing: p?.phrasing || '' }); shared = { text: w.text, how: w.how }; }
+        out.push({ number: r.number, name: '', ...shared }); continue;
+      }
       const v = { name: r.name, project: session.name, ...session.fields, phrasing: p?.phrasing || '', instruction: instruction || undefined, previous: instruction ? session.drafts[i]?.text : undefined };
       if (session.customText) { out.push({ number: r.number, name: r.name, text: session.customText.replace(/\{name\}/g, r.name), how: 'yours' }); continue; }
       const w = await writer.write(v);
@@ -203,7 +218,10 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const p = sessProject();
     const imgs = session.noImages ? 0 : (p ? p.images.length : 0);
     const pick = pickAccounts(session.recipients.length, session.account);
-    const parts = session.drafts.map((d) => `📩 ${t('إلى', 'To')} +${d.number} (${d.name}):\n──────\n${d.text}\n──────`);
+    const same = session.drafts.length > 3 && session.drafts.every((d) => d.text === session.drafts[0].text);
+    const parts = same
+      ? [`📩 ${t('إلى', 'To')} ${session.drafts.length} ${t('رقم', 'numbers')} (${session.drafts.slice(0, 3).map((d) => '+' + d.number).join(', ')} ...):\n──────\n${session.drafts[0].text}\n──────`]
+      : session.drafts.map((d) => `📩 ${t('إلى', 'To')} +${d.number}${d.name ? ' (' + d.name + ')' : ''}:\n──────\n${d.text}\n──────`);
     const how = { ai: t('مكتوبة بالـAI', 'AI-written'), pinned: t('صياغتك المثبتة', 'your pinned wording'), template: t('قالب ثابت', 'fixed template'), yours: t('نصك', 'your text') }[session.drafts[0]?.how] || '';
     const from = pick.errors.length ? `⚠️ ${pick.errors.join(' / ')}` : t('هيتبعت من: ', 'Sending from: ') + [...new Set(pick.assign.map((a) => a.label + (a.number ? ' (+' + a.number + ')' : '')))].join(', ');
     return parts.join('\n\n') + `\n\n${imgs ? `📷 ${imgs} ${t('صور هتتبعت مع الرسالة', 'image(s) attached')}` : t('📷 من غير صور (ابعتها لو عايز)', '📷 no images (send some if you want)')}\n${from}${how ? ' | ' + how : ''}\n${store.settings.dryRun ? t('🧪 وضع التجربة شغال: مش هتتبعت فعلاً.\n', '🧪 Dry run is ON: nothing will really be sent.\n') : ''}` +
@@ -220,7 +238,7 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const jobs = session.drafts.map((d, i) => ({ account: pick.assign[i].label, accountNumber: pick.assign[i].number, number: d.number, name: d.name, project: session.name, text: d.text, images: imgs, dry, lang }));
     for (const d of session.drafts) store.addSample(d.text);
     sender.enqueue(jobs);
-    const summary = jobs.map((j) => `• +${j.number} (${j.name}) ← ${j.account}`).join('\n');
+    const summary = jobs.length > 10 ? `${jobs.length} numbers ← ${[...new Set(jobs.map((j) => j.account))].join(', ')}` : jobs.map((j) => `• +${j.number}${j.name ? ' (' + j.name + ')' : ''} ← ${j.account}`).join('\n');
     session = null;
     return [t(`تمام ✅ «${p.name}» اتحفظ بالتفاصيل دي. ${dry ? '🧪 (تجربة) ' : ''}اتحط في الطابور ${jobs.length} رسالة بفاصل عشوائي بينهم:\n${summary}\nهبلغك لما كل واحدة تتبعت.`, `Done ✅ «${p.name}» saved. ${dry ? '🧪 (dry run) ' : ''}${jobs.length} message(s) queued with random delays:\n${summary}\nI'll tell you as each goes out.`)];
   }
@@ -234,15 +252,22 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const step = session?.step || 'idle';
     const ctx = {
       step, missing: session ? missing().map(fieldLabel) : [], currentProject: session?.name || '',
-      projectNames: store.projects().map((p) => p.name), accountLabels: accounts.list().map((a) => a.label), hasNumbers: numbers.length > 0,
+      projectNames: store.projects().map((p) => p.name), accountLabels: accounts.list().flatMap((a) => [a.label, a.name].filter(Boolean)), hasNumbers: numbers.length > 0,
     };
-    const masked = numbers.length ? rest + ' ' + numbers.map((_, i) => `<num${i + 1}>`).join(' ') : rest;
-    const act = await interpret(masked, ctx, llm, onError, rest);
+    const nameRef = mentionedAccount(c);
+    let restClean = rest;
+    if (nameRef) { // the number's display name is not part of the offer/project name
+      const nm = accounts.list().find((x) => x.label === nameRef)?.name || '';
+      if (nm) restClean = rest.replace(new RegExp(nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i'), ' ');
+    }
+    const masked = numbers.length ? restClean + ' ' + numbers.map((_, i) => `<num${i + 1}>`).join(' ') : restClean;
+    const act = await interpret(masked, ctx, llm, onError, restClean);
+    act.nameRef = nameRef;
     return dispatch(act, c, numbers, rest);
   }
 
   async function dispatch(act, c, numbers, rest) {
-    const acct = resolveRefs(act.refs);
+    const acct = act.nameRef || resolveRefs(act.refs);
     switch (act.intent) {
       case 'help': return [helpText()];
       case 'status': return [statusText()];
@@ -406,5 +431,21 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
   // Extra images arriving while waiting for the project name join the pending set.
   function addPendingImages(files) { if (session?.step === 'await_image_project') { session.pendingFiles.push(...files); return true; } return false; }
 
-  return { handle, handleImages, addPendingImages, get session() { return session; } };
+  // Structured confirmation card for the dashboard.
+  function card() {
+    if (!session || session.step !== 'confirm') return null;
+    const pick = pickAccounts(session.recipients.length, session.account);
+    const p = sessProject();
+    const label = pick.assign[0]?.label || session.account || null;
+    const a = label ? accounts.list().find((x) => x.label === label) : null;
+    const first = (session.drafts[0]?.text || '').split('\n').find((l) => l.trim()) || '';
+    return {
+      account: a ? (a.name || a.label) : null, number: a?.number || '', offer: session.name, recipients: session.recipients.length,
+      firstLine: first, text: session.drafts[0]?.text || '', images: session.noImages ? 0 : (p ? p.images.length : 0),
+      dryRun: store.settings.dryRun, remainingToday: label ? sender.remaining(label) : null, errors: pick.errors,
+    };
+  }
+  const confirm = async () => (session && session.step === 'confirm' ? approve() : [t('مفيش حاجة مستنية تأكيد.', 'Nothing is waiting for confirmation.')]);
+  const cancel = () => { session = null; return [t('تمام، لغيت الطلب. مفيش حاجة اتبعتت.', 'Cancelled. Nothing was sent.')]; };
+  return { card, confirm, cancel, handle, handleImages, addPendingImages, get session() { return session; } };
 }

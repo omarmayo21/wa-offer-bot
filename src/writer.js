@@ -7,7 +7,7 @@ export const greetingName = (name) => (TITLE.test(fold(name.trim())) ? name.trim
 
 export function fillPlaceholders(tpl, v) {
   return tpl
-    .replace(/\{name\}/g, v.name)
+    .replace(/\{name\}/g, v.name || '')
     .replace(/\{project\}/g, v.project)
     .replace(/\{details\}/g, v.details || '')
     .replace(/\{price\}/g, v.price)
@@ -20,7 +20,7 @@ export function fillPlaceholders(tpl, v) {
 export function templateDraft(v, customTemplate = null) {
   if (customTemplate) return fillPlaceholders(customTemplate, v);
   return [
-    `أهلاً ${greetingName(v.name)}،`,
+    v.name ? `أهلاً ${greetingName(v.name)}،` : 'أهلاً بحضرتك،',
     `عندنا عرض ${v.project}.`,
     v.details || null,
     `السعر: ${v.price}`,
@@ -38,7 +38,7 @@ export function validateDraft(text, v) {
   const norm = (s) => fold(s).replace(/\s+/g, ' ');
   const t = norm(text);
   for (const k of ['price', 'location', 'deadline']) if (!t.includes(norm(v[k]))) return false;
-  if (!t.includes(norm(v.name))) return false;
+  if (v.name && !t.includes(norm(v.name))) return false;
   const allowed = new Set(digitsOf([v.price, v.location, v.deadline, v.details, v.project, v.name, v.instruction || ''].join(' ')));
   for (const d of digitsOf(text)) if (!allowed.has(d)) return false;
   if (/https?:\/\//.test(text)) return false;
@@ -57,7 +57,7 @@ export function createWriter({ llm, store, onError = () => {} }) {
         const voice = store.voice();
         const samples = store.samples();
         const user = JSON.stringify({
-          client_name: v.name, project: v.project, details: v.details || '', price: v.price, location: v.location, deadline: v.deadline,
+          client_name: v.name || undefined, no_client_name_use_a_generic_greeting: v.name ? undefined : true, project: v.project, details: v.details || '', price: v.price, location: v.location, deadline: v.deadline,
           owner_style_notes: voice || undefined,
           owner_recent_approved_messages: samples.length ? samples : undefined,
           previous_draft: v.previous || undefined,
