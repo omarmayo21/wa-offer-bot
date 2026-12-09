@@ -18,7 +18,7 @@ export const COPY_SYSTEM = `إنت كاتب رسائل مبيعات واتساب
 اكتب 3 نسخ مختلفة في الشكل والزاوية، مش نفس القايمة بترتيب تاني:
 1) direct: سطر بولد (المشروع والموقع)، وبعدين ٤ نقط بالكتير: أهم الأرقام (الأسعار، طريقة الدفع، الاستلام). كل نقطة حقيقة واحدة.
 2) value: تفتتح بفقرة من سطرين نثريين بتحكي أقوى ميزة حقيقية (مثلاً: مفيش شقق خالص، أو أول صف على النادي، أو المرحلة الأولى خلصت). وبعدها ٣ نقط بالكتير، من غير سطر موقع.
-3) warm: قصيرة ودافية. تبدأ بسبب إنك بتكلمه (مثلاً: "افتكرتك لما شفت..." أو "عندنا حاجة ممكن تهمك") مش بإسم المشروع. وبعدها ٣ نقط بالكتير.
+3) warm: قصيرة ودافية. تبدأ بسبب حقيقي إنك بتكتبله (مشروع جديد نزل، عرض إطلاق، وحدات محدودة) مش بإسم المشروع، ومش بادعاء إن بينكم كلام قديم. وبعدها ٣ نقط بالكتير.
 
 شكل الرسالة على واتساب (لازم يظهر منسق):
 - التحية "أهلاً بحضرتك" من غير اسم، وبعدها سطر فاضي.
@@ -33,7 +33,10 @@ export const COPY_SYSTEM = `إنت كاتب رسائل مبيعات واتساب
 قواعد صارمة:
 - ماتغيرش رقم، ماتقرّبش، ماتجمعش ولا تطرح، وماتضيفش خصم أو ميزة ماتقالتش.
 - ممنوع تختصر أي وحدة أو عملة: اكتب "مليون" مش "م"، و"متر" مش "م²"، و"سنة" أو "سنين" كاملة. الصح: "من 12.5 لـ 15.5 مليون"، الغلط: "12.5-15.5م".
-- في نسخة direct كل نوع وحدة لازم يبقى معاه مساحته وسعره في نفس النقطة: "تاون هاوس 295 متر من 12.5 لـ 15.5 مليون". نفس الكلام للتوين والستاند ألون. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
+- في نسخة direct كل نوع وحدة لازم يبقى معاه مساحته وسعره في نفس النقطة: "تاون هاوس 295 متر من 12.5 لـ 15.5 مليون". نفس الكلام للتوين والستاند ألون.
+- ممنوع أي تفخيم أو مقارنة مش موجودة بالحرف في كلامه: "أول"، "أفضل"، "أرخص"، "أقوى"، "أكبر"، "أجمل"، "وحيد"، "مفيش زيها"، "فرصة". لو الكلمة مش في كلامه ماتكتبهاش، ومتقولش إن المشروع الأول ولا الأفضل ولا الأرخص.
+- ممنوع "افتكرتك لما شفت" أو "افتكرتك لما قلت" أو أي ادعاء بكلام قديم بينكم. العميل ممكن ميكونش كلمك قبل كده.
+- كل نسخة لازم تشيل نفس العرض كامل: لو المساحات نطاق أو أنواع، اكتب النطاق أو الأنواع كلها في النسخة نفسها. ممنوع تختار مساحة واحدة وتحطها كأنها العرض كله. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
 - كلام مصري طبيعي ومحترم. ممنوع الكليشيهات: "فرصة ما تتعوضش"، "لقطة"، "الحق"، "نقدم لحضرتك"، وأي مبالغة.
 - لو السعر أو الموقع ناقص، ماتخترعوش: رجّع missing.
 
@@ -80,6 +83,8 @@ const fixProjectNames = (text, names) => {
 };
 const fold2 = (x) => String(x || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s+/g, ' ').toLowerCase();
 const STIFF = /تناسب حضرتك|للموقع المعاينة|نتشرف|يسعدنا|فرصة ما تتعوض|لقطة|الحق /;
+const SUPERLATIVES = ['أفضل', 'افضل', 'أرخص', 'ارخص', 'أقوى', 'اقوى', 'أكبر', 'اكبر', 'أجمل', 'اجمل', 'وحيد', 'مفيش زيها', 'الأول', 'الاول'];
+const FAKE_MEM = /افتكرتك|فاكرك|فاكر لما|آخر مرة اتكلمنا|زي ما قلت|زي ما اتفقنا/;
 const NAME_AFTER = /(?:شركة|مجموعة|المطور|مطور|كمبوند|مشروع|نادي|منطقة|حي)\s+([^\s•*:،,.؟?!\n]+)/g;
 // "12.50" and "12.5" are the same number; "١٢.٥" already went through west().
 const normNum = (n) => { const v = Number(n); return Number.isFinite(v) ? String(v) : String(n); };
@@ -95,6 +100,9 @@ export function validateVariants(variants, sourceText, why = null) {
     if ((text.match(/\*/g) || []).length % 2) { reject('odd asterisk'); continue; }
     if (/\*\s|\s\*(?=\s|$)/.test(text.replace(/\*[^*\n]+\*/g, ''))) { reject('stray asterisk'); continue; }
     if (STIFF.test(text)) { reject('stiff phrase'); continue; }
+    if (FAKE_MEM.test(text)) { reject('fabricated past conversation'); continue; }
+    const sup = SUPERLATIVES.find((w) => text.includes(w) && !src.includes(fold2(w)));
+    if (sup) { reject('superlative not in his text: ' + sup); continue; }
     if (/[^\n]\n\*/.test(text)) { reject('no blank line before hook'); continue; }
     const words = text.replace(/[*•]/g, ' ').split(/\s+/).filter(Boolean).length;
     if (words > 150) { reject('too long'); continue; }
@@ -123,6 +131,7 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
   async function write(source, instruction = '', skipMissing = false) {
     const user = JSON.stringify({ تفاصيل_المشروع: source, تعديل_مطلوب: instruction || undefined, ملاحظة: skipMissing ? 'صاحب الشغل قال كمّل من غير التفصيلة الناقصة، ماتسألش عليها.' : undefined });
     let lastBad = 0;
+    const best = new Map(); // angle -> variant, so a dropped angle from one attempt can be filled by the next
     for (let i = 0; i < 2; i++) {
       let j;
       try { j = parse((await ask({ system: COPY_SYSTEM, user, temperature: 0.9, effort: 'low' })).text); } catch (e) { onError(e); return [oneLineFail(e)]; }
@@ -139,10 +148,14 @@ export function createBrain({ llm, store, engine, accounts, models, onError = ()
         st = { kind: 'need', source, project: String(j.project || '') };
         return [`ناقصني ${[...new Set(miss)].slice(0, 2).join(' و')} عشان أكتب الرسالة. ابعتهولي، ولو مش هتحطه قول "كمّل من غيره".`];
       }
-      const vs = validateVariants(Array.isArray(j.variants) ? j.variants : [], source + ' ' + instruction);
-      if (vs.length >= 2) {
-        st = { kind: 'variants', source, project: String(j.project || '').slice(0, 80), variants: vs, picked: null, record: j.record || {} };
-        return [`كتبتلك ${vs.length} نسخ بزوايا مختلفة. اختار واحدة (أو عدّلها بإيدك)، أو قولي «اكتب تاني».`];
+      const why = [];
+      const vs = validateVariants(Array.isArray(j.variants) ? j.variants : [], source + ' ' + instruction, why);
+      if (why.length) onError(new Error('variant rejected: ' + why.join(' | ')));
+      for (const v of vs) if (!best.has(v.angle)) best.set(v.angle, v);
+      const merged = ['direct', 'value', 'warm'].map((a) => best.get(a)).filter(Boolean);
+      if (merged.length >= 3 || (merged.length >= 2 && i === 1)) {
+        st = { kind: 'variants', source, project: String(j.project || '').slice(0, 80), variants: merged, picked: null, record: j.record || {} };
+        return [`كتبتلك ${merged.length} نسخ بزوايا مختلفة. اختار واحدة (أو عدّلها بإيدك)، أو قولي «اكتب تاني».`];
       }
       lastBad++;
     }

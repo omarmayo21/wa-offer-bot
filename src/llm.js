@@ -43,25 +43,30 @@ export function createLLM(cfg, fetchImpl = globalThis.fetch, now = () => Date.no
   // Try every provider and model once, in order. 429/5xx/timeout moves on to the next model.
   async function ask({ system, user, temperature = 0.7, effort = 'low', timeoutMs: perCall, maxTokens = 4000 } = {}) {
     if (now() < downUntil) throw new Error('AI temporarily skipped after an earlier failure');
-    const errs = []; const t00 = now(); const ms = perCall || timeoutMs;
-    for (const p of providers) {
-      for (const model of p.models) {
-        if (errs.length && now() - t00 > totalCap) { errs.push('total time limit'); break; }
-        const body = { temperature, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
-        const re = reasoningFor(p.name, model);
-        if (re) body.reasoning_effort = re === 'minimal' ? 'minimal' : effort;
-        // A 429 on a free tier is usually the per-minute token window: wait it out once before moving on.
-        for (let attempt = 0; attempt < 3; attempt++) {
+    const ms = perCall || timeoutMs;
+    const t00 = now();
+    let errs = [];
+    // Two passes: walk every provider once, then wait out a per-minute throttle and walk them again.
+    for (let pass = 0; pass < 2; pass++) {
+      errs = [];
+      let throttled = false;
+      for (const p of providers) {
+        for (const model of p.models) {
+          if (now() - t00 > totalCap) { errs.push('total time limit'); break; }
+          const body = { temperature, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+          const re = reasoningFor(p.name, model);
+          if (re) body.reasoning_effort = re === 'minimal' ? 'minimal' : effort;
           try {
             return { text: await once(p, model, body, ms), model, provider: p.name };
           } catch (e) {
-            const wait = e.status === 429 ? [2500, 7000, 0][attempt] : 0;
-            if (wait && now() - t00 + wait < totalCap) { await pause(wait); continue; }
+            if (e.status === 429) throttled = true;
             errs.push(`${p.name}/${model}: ${e.name === 'AbortError' ? 'timeout' : e.message}`);
-            break;
           }
         }
       }
+      const left = totalCap - (now() - t00);
+      if (!throttled || left < 9000) break;
+      await pause(Math.min(7000, left - 8000));
     }
     downUntil = now() + 60_000;
     throw new Error('AI unavailable (' + errs.join('; ') + ')');

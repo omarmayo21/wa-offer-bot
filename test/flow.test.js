@@ -30,7 +30,7 @@ test('known project: remembered details, only client name asked, then live send 
   await r.say('اقفل وضع التجربة');
   assert.equal(r.store.settings.dryRun, false);
   let out = await r.say('ابعت كومباوند النخيل لـ 01099999999');
-  assert.match(out, /عندي «كومباوند النخيل» محفوظ/);
+  assert.doesNotMatch(out, /محفوظ كده/, 'no record dump before the card');
   assert.match(out, /ناقصني: اسم العميل/);
   out = await r.say('منى');
   assert.match(out, /أهلاً أستاذ منى/);
@@ -47,7 +47,7 @@ test('mentioning a project only: recap and asks for number; unknown project not 
   const r = rig();
   r.store.upsertProject('معرض النور', { price: '1000', location: 'القاهرة', deadline: 'الخميس' });
   let out = await r.say('معرض النور');
-  assert.match(out, /عندي «معرض النور»/);
+  assert.doesNotMatch(out, /محفوظ كده/, 'no record dump; the card carries the offer');
   assert.match(out, /رقم العميل/);
   await r.say('الغي');
   out = await r.say('مشروع مش موجود');

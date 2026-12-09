@@ -173,8 +173,7 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     const p = sessProject();
     const out = [];
     if (!session.recapShown && p) {
-      session.recapShown = true;
-      out.push(t(`عندي «${p.name}» محفوظ كده:`, `I have «${p.name}» saved:`) + '\n' + fmtProject({ ...p, ...Object.fromEntries(Object.entries(session.fields).filter(([, v]) => v)) }));
+      session.recapShown = true; // the card below carries the offer; the stored record stays in the offers tab
     } else if (!session.recapShown && session.name) {
       session.recapShown = true;
       out.push(t(`«${session.name}» مشروع جديد عندي، هحفظه.`, `«${session.name}» is new, I'll save it.`));
