@@ -71,6 +71,21 @@ export function createManager({ config, log = console, onText, onImages }) {
         for (const m of messages) this.onMessage(m);
       });
     }
+    // On-demand pairing code (link with phone number). Rate limited; the code is shown for 2 minutes only.
+    async requestCode(number) {
+      const n = String(number || '').replace(/\D/g, '');
+      if (!/^\d{8,15}$/.test(n)) throw new Error('Type the full phone number with country code, digits only (example 201001234567).');
+      if (this.status === 'connected' || this.sock?.authState?.creds?.registered) throw new Error('This account is already linked.');
+      const nowMs = Date.now();
+      this.codeAsks = (this.codeAsks || []).filter((x) => nowMs - x < 600000);
+      if (this.codeAsks.length >= 3) throw new Error('Too many code requests. Wait 10 minutes.');
+      if (!this.sock || this.status !== 'waiting-for-scan') throw new Error('Not ready yet, try again in a few seconds.');
+      this.codeAsks.push(nowMs);
+      this.pairingCode = await this.sock.requestPairingCode(n);
+      this.pairingCodeAt = nowMs;
+      return this.pairingCode;
+    }
+    activeCode() { return this.pairingCode && Date.now() - (this.pairingCodeAt || 0) < 120000 ? this.pairingCode : ''; }
     ownJids() { return { id: this.sock?.user?.id, lid: this.sock?.user?.lid }; }
     selfJid() { return this.sock?.user?.id ? userPart(this.sock.user.id) + '@s.whatsapp.net' : null; }
     onMessage(m) {
@@ -155,8 +170,9 @@ export function createManager({ config, log = console, onText, onImages }) {
     // Notifications (send results) go to wherever the owner last talked from, else the first connected self-chat.
     async notify(text) {
       const c = lastCtx && accounts.get(lastCtx.label)?.status === 'connected' ? lastCtx : null;
-      if (c) return accounts.get(c.label).say(c.jid, text);
-      for (const a of accounts.values()) if (a.status === 'connected' && a.selfJid()) return a.say(a.selfJid(), text);
+      if (c) { await accounts.get(c.label).say(c.jid, text); return true; }
+      for (const a of accounts.values()) if (a.status === 'connected' && a.selfJid()) { await a.say(a.selfJid(), text); return true; }
+      return false; // nobody connected: caller may retry later
     },
     transport: {
       exists: (label, number) => accounts.get(label).exists(number),

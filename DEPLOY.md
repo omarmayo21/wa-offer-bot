@@ -29,7 +29,12 @@ Optional: `DAILY_CAP`, `DELAY_MIN_S`, `DELAY_MAX_S`, `SYNC_INTERVAL_MIN` (defaul
 Render > New > Web Service > Public Git Repository > this repo > Runtime Docker > Instance type Free > add the variables > Deploy. Render sets `PORT` itself.
 
 ## 4. Pair WhatsApp
-Open `https://<service>.onrender.com/?t=<QR_TOKEN>`, scan each account's QR from WhatsApp > Linked devices. The session is then saved to the encrypted backup within 5 minutes.
+Open `https://<service>.onrender.com/?t=<QR_TOKEN>`.
+- Phone only (no second screen): under the account, type the phone number you are linking (country code, digits only) and press "Get pairing code". On that phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, then type the 8-character code. The code is valid about 2 minutes. At most 3 requests per account per 10 minutes.
+- With a second screen: scan the QR shown under the account.
+The session is saved to the encrypted backup within 5 minutes.
+
+Backup alarms: if a backup fails or the GitHub token is rejected, the bot logs it and messages the admin number once; it also warns 14 days before the token expires and logs one status line a day.
 
 ## 5. Keep it awake
 Create a free monitor (for example cron-job.org or UptimeRobot) that requests `https://<service>.onrender.com/health` every 10 minutes.

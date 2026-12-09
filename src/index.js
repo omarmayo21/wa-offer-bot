@@ -32,7 +32,7 @@ manager = createManager({
 });
 startQrPage({ config, manager, log });
 await manager.startAll();
-if (sync) sync.start();
+if (sync) sync.start((text) => manager.notify(text));
 const stop = async () => { log.info('shutting down'); await manager.stopAll(); if (sync) await sync.save(true).catch((e) => log.error(e.message)); process.exit(0); };
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
 process.on('unhandledRejection', (e) => log.error('unhandledRejection', e));
