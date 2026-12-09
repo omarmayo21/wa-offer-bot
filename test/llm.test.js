@@ -70,20 +70,24 @@ test('AI rewrite on draft, approve sends exactly the rewritten draft', async () 
 });
 
 test('llm client: parses json from fenced reply and surfaces HTTP errors', async () => {
-  const ok = createLLM({ apiKey: 'k', baseUrl: 'http://x', model: 'm', timeoutMs: 1000 }, async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '```json\n{"a":1}\n```' } }] }) }));
+  const prov = { name: 'x', apiKey: 'k', baseUrl: 'http://x', models: ['m'] };
+  const ok = createLLM({ providers: [prov], timeoutMs: 1000 }, async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '```json\n{"a":1}\n```' } }] }) }));
   assert.deepEqual(await ok.json('s', 'u'), { a: 1 });
-  const bad = createLLM({ apiKey: 'k', baseUrl: 'http://x', model: 'm', timeoutMs: 1000 }, async () => ({ ok: false, status: 401, json: async () => ({}) }));
+  const bad = createLLM({ providers: [prov], timeoutMs: 1000 }, async () => ({ ok: false, status: 401, json: async () => ({}) }));
   await assert.rejects(() => bad.text('s', 'u'), /401/);
-  assert.equal(createLLM({ apiKey: '' }), null);
+  assert.equal(createLLM({ providers: [{ ...prov, apiKey: '' }] }), null);
 });
 
 test('config: GEMINI_API_KEY selects Gemini default; breaker skips AI after failure and sends still draft by template', async () => {
   const { loadConfig } = await import('../src/config.js');
   const c = loadConfig({ GEMINI_API_KEY: 'g', DATA_DIR: '/tmp/x' });
   assert.equal(c.llm.provider, 'gemini');
-  assert.match(c.llm.baseUrl, /generativelanguage\.googleapis\.com\/v1beta\/openai$/);
+  assert.match(c.llm.providers[0].baseUrl, /generativelanguage\.googleapis\.com\/v1beta\/openai$/);
+  const g = loadConfig({ GROQ_API_KEY: 'q', GEMINI_API_KEY: 'g', DATA_DIR: '/tmp/x' });
+  assert.equal(g.llm.provider, 'groq', 'Groq goes first when its key is set');
+  assert.equal(g.llm.providers[1].name, 'gemini');
   let calls = 0; let t = 1000;
-  const llm = createLLM({ apiKey: 'g', baseUrl: 'http://x', model: 'm', timeoutMs: 1000 }, async () => { calls++; return { ok: false, status: 429, json: async () => ({}) }; }, () => t, async () => {});
+  const llm = createLLM({ providers: [{ name: 'x', apiKey: 'g', baseUrl: 'http://x', models: ['m'] }], timeoutMs: 1000 }, async () => { calls++; return { ok: false, status: 429, json: async () => ({}) }; }, () => t, async () => {});
   await assert.rejects(() => llm.text('s', 'u'), /429/);
   const before = calls;
   await assert.rejects(() => llm.text('s', 'u'), /skipped/);

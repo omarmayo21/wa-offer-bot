@@ -13,7 +13,9 @@ Create an empty PRIVATE GitHub repo (for example `wa-offer-bot-data`) and a toke
 ## 2. Environment variables on Render
 | Name | Value |
 |---|---|
-| `GEMINI_API_KEY` | key from Google AI Studio (free) |
+| `GROQ_API_KEY` | key from console.groq.com (free, no card) - primary AI |
+| `GROQ_MODELS` | optional, comma-separated Groq models (default `qwen/qwen3.8-27b,openai/gpt-oss-120b`) |
+| `GEMINI_API_KEY` | key from Google AI Studio (free) - fallback AI, used only if Groq fails |
 | `GEMINI_MODEL` | optional, default `gemini-3.8-flash`; `gemini-3.5-flash-lite` is a lighter option |
 | `ACCOUNTS` | three internal labels, e.g. `main,bb,third` (names shown in the dashboard are editable there) |
 | `DASHBOARD_PASSWORD` | the dashboard password (long, random) |
@@ -42,4 +44,4 @@ Login is limited to 5 wrong passwords per 10 minutes.
 Create a free monitor (for example cron-job.org or UptimeRobot) that requests `https://<service>.onrender.com/health` every 10 minutes.
 
 ## Secrets
-Never put these in the repo or in chat: `GEMINI_API_KEY`, `QR_TOKEN`, `DATA_ENCRYPTION_KEY`, `SYNC_GITHUB_TOKEN`. The backup holds WhatsApp credentials, so keep the data repo private.
+Never put these in the repo or in chat: `GROQ_API_KEY`, `GEMINI_API_KEY`, `QR_TOKEN`, `DATA_ENCRYPTION_KEY`, `SYNC_GITHUB_TOKEN`. The backup holds WhatsApp credentials, so keep the data repo private.

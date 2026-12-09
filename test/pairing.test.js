@@ -40,11 +40,11 @@ test('dashboard: token + password gates, api needs a session', async () => {
   assert.equal(ok.status, 303);
   const ck = cookieOf(ok);
   assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
-  assert.match(await (await fetch(base + '/', { headers: { cookie: ck } })).text(), /Sent log/);
+  assert.match(await (await fetch(base + '/', { headers: { cookie: ck } })).text(), /سجل الإرسال/);
   const st = await (await fetch(base + '/api/state', { headers: { cookie: ck } })).json();
   assert.equal(st.dryRun, true, 'dry-run is on by default');
   assert.deepEqual(st.accounts.map((a) => a.name), ['My Business', 'B&B']);
-  assert.equal(st.accounts[1].statusText, 'Needs pairing');
+  assert.equal(st.accounts[1].statusText, 'محتاج ربط');
   assert.equal((await fetch(base + '/api/state', { headers: { cookie: 'sid=' + 'a'.repeat(48) } })).status, 401);
   assert.equal((await fetch(base + '/api/chat', { method: 'POST', headers: { cookie: ck }, body: '{}' })).status, 400, 'csrf header required');
   srv.close();

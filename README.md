@@ -21,7 +21,7 @@ Bulk lists: several numbers in one request get one shared text without names (na
 
 ## What is AI and what is fixed
 
-- AI (Gemini, needs `GEMINI_API_KEY`; or any OpenAI-compatible key): understands your free-form words, and writes the client message from the project details in your voice. Without a key, or if the AI is rate-limited or down, the bot still works with simple keyword understanding and a fixed Arabic template.
+- AI (Groq by default, needs `GROQ_API_KEY`; Gemini `GEMINI_API_KEY` is the fallback; any OpenAI-compatible key also works): understands your free-form words, and writes the client message from the project details in your voice. Without a key, or if the AI is rate-limited or down, the bot still works with simple keyword understanding and a fixed Arabic template.
 - Not AI, fixed in code: the number (taken from your message by pattern, never by the AI, and never shown to it), the project, the confirmed text and images, the caps and the delays. The AI draft is rejected and replaced by the template if it changes the price/location/deadline or adds a number you did not give.
 - Your voice: put a few of your real messages in `data/voice.txt`. The bot also learns from the last 5 drafts you approved.
 - Only client names and offer details go to the AI provider. Phone numbers do not.

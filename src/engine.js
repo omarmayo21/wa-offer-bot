@@ -247,7 +247,7 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
   async function handle(raw) {
     const c = clean(raw);
     if (!c) return [];
-    if (hasArabic(c)) lang = 'ar'; else if (/[a-z]{3}/i.test(c)) lang = 'en';
+    if (config.fixedLang) lang = config.fixedLang; else if (hasArabic(c)) lang = 'ar'; else if (/[a-z]{3}/i.test(c)) lang = 'en';
     const { numbers, rest } = extractPhones(c);
     const step = session?.step || 'idle';
     const ctx = {
@@ -327,7 +327,7 @@ export function createEngine({ store, sender, accounts, config, writer, llm = nu
     // ---- idle ----
     if (act.intent === 'send' || act.intent === 'mention') return startSend(act, numbers, acct);
     if (act.intent === 'cancel' || act.intent === 'approve') return [t('مفيش حاجة مستنية دلوقتي.', 'Nothing is waiting right now.')];
-    return [t('مش متأكد فهمت. اكتب "مساعدة" لو عايز تشوف اللي أقدر أعمله.', 'Not sure I got that. Type "help" to see what I can do.')];
+    return [t('مش فاهم تقصد إيه. عايز تبعت عرض (قولي من أنهي رقم، أنهي عرض، ولمين)، ولا تكتب عرض جديد (ابعتلي تفاصيل المشروع)؟', 'Not sure I got that. Do you want to send an offer (which number, which offer, to whom) or write a new one (send me the project details)?')];
   }
 
   async function startSend(act, numbers, acct) {

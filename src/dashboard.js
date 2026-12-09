@@ -2,6 +2,7 @@
 // and a password (session cookie). Everything else returns 404/401.
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { loginPage, appPage } from './ui.js';
@@ -10,15 +11,17 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
 const OK_IMG = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-const STATUS_TEXT = { connected: 'Connected', 'waiting-for-scan': 'Needs pairing', connecting: 'Connecting', reconnecting: 'Disconnected, reconnecting', 'logged-out': 'Logged out' };
+const STATUS_TEXT = { connected: 'متصل', 'waiting-for-scan': 'محتاج ربط', connecting: 'بيتصل...', reconnecting: 'انقطع، بيحاول يرجع', 'logged-out': 'اتفصل من الموبايل' };
 
-export function startDashboard({ config, manager, store, sender, engine, accountNames, notices, log = console, chat, now = () => Date.now() }) {
+export function startDashboard({ config, manager, store, sender, engine, accountNames, notices, log = console, chat, now = () => Date.now() , brain = null }) {
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(config.qrHost);
   if (!loopback && (!config.qrToken || !config.dashboardPassword)) { log.error?.('Dashboard refused to start publicly without QR_TOKEN and DASHBOARD_PASSWORD.'); return null; }
   const sessions = new Map();
   let fails = []; // timestamps of failed logins
-  const transcript = [];
-  const say = (who, text) => { transcript.push({ who, text }); while (transcript.length > 80) transcript.shift(); };
+  const chatFile = path.join(config.dataDir, 'chat.json');
+  let transcript = [];
+  try { transcript = JSON.parse(fs.readFileSync(chatFile, 'utf8')).slice(-80); } catch {}
+  const say = (who, text) => { transcript.push({ who, text }); while (transcript.length > 80) transcript.shift(); try { fs.mkdirSync(config.dataDir, { recursive: true }); fs.writeFileSync(chatFile, JSON.stringify(transcript)); } catch {} };
 
   const valid = (req) => {
     const m = /(?:^|;\s*)sid=([a-f0-9]{48})/.exec(req.headers.cookie || '');
@@ -42,7 +45,7 @@ export function startDashboard({ config, manager, store, sender, engine, account
     }
     return {
       dryRun: store.settings.dryRun, accounts, notices: notices.slice(-10), pending: sender.pendingTotal(),
-      transcript, card: engine.card(),
+      transcript, card: engine.card(), variants: brain ? brain.view() : null,
       projects: store.projects().map((p) => ({ id: p.id, name: p.name, price: p.price, location: p.location, deadline: p.deadline, details: p.details, phrasing: p.phrasing, images: p.images })),
       log: store.entries(100).map((e) => ({ time: store.stamp(new Date(e.ts)), from: nameOf(e.account), to: e.to, name: e.name, project: e.project, text: e.text, status: e.status, mode: e.mode, error: e.error })),
     };
@@ -57,56 +60,58 @@ export function startDashboard({ config, manager, store, sender, engine, account
       case '/api/logout': { const m = /sid=([a-f0-9]{48})/.exec(req.headers.cookie || ''); if (m) sessions.delete(m[1]); res.setHeader('set-cookie', 'sid=; Max-Age=0; Path=/'); return json(res, 200, {}); }
       case '/api/chat': {
         const text = str(b.text, 20000).trim();
-        if (!text) return json(res, 400, { error: 'empty' });
+        if (!text) return json(res, 400, { error: 'الرسالة فاضية' });
         say('you', text.length > 600 ? text.slice(0, 600) + ' ...' : text);
-        try { for (const r of await chat(text)) say('bot', r); } catch (e) { say('bot', 'Error: ' + e.message); }
+        try { for (const r of await chat(text)) say('bot', r); } catch (e) { say('bot', 'حصل خطأ: ' + e.message); }
         return json(res, 200, {});
       }
-      case '/api/chat/confirm': { try { for (const r of await chat(null, 'confirm')) say('bot', r); } catch (e) { say('bot', 'Error: ' + e.message); } return json(res, 200, {}); }
+      case '/api/chat/confirm': { try { for (const r of await chat(null, 'confirm')) say('bot', r); } catch (e) { say('bot', 'حصل خطأ: ' + e.message); } return json(res, 200, {}); }
+      case '/api/variants/pick': { const n = Number(b.n); if (![1, 2, 3].includes(n)) return json(res, 400, { error: 'اختار 1 أو 2 أو 3' }); say('you', 'اخترت النسخة ' + n + (b.text ? ' (بعد التعديل)' : '')); try { for (const r of await brain.pick(n, str(b.text, 2000))) say('bot', r); } catch (e) { say('bot', 'حصل خطأ: ' + e.message); } return json(res, 200, {}); }
+      case '/api/variants/more': { say('you', 'اكتب تاني'); try { for (const r of await brain.more()) say('bot', r); } catch (e) { say('bot', 'حصل خطأ: ' + e.message); } return json(res, 200, {}); }
       case '/api/chat/cancel': { for (const r of await chat(null, 'cancel')) say('bot', r); return json(res, 200, {}); }
-      case '/api/dry': store.setSettings({ dryRun: !!b.on }); say('bot', b.on ? '🧪 Test mode ON.' : '🔴 Test mode OFF: confirmed messages are really sent.'); return json(res, 200, {});
-      case '/api/stop': { const n = sender.cancelAll(); say('bot', n ? `Cancelled ${n} queued message(s).` : 'The queue was empty.'); return json(res, 200, {}); }
+      case '/api/dry': store.setSettings({ dryRun: !!b.on }); say('bot', b.on ? '🧪 وضع التجربة شغال: مفيش حاجة هتتبعت فعلاً.' : '🔴 وضع التجربة اتقفل: أي رسالة تأكدها هتتبعت فعلاً.'); return json(res, 200, {});
+      case '/api/stop': { const n = sender.cancelAll(); say('bot', n ? `وقفت ${n} رسالة كانت مستنية في الطابور.` : 'الطابور فاضي.'); return json(res, 200, {}); }
       case '/api/pair': {
         const a = manager.accounts.get(b.label);
-        if (!a) return json(res, 404, { error: 'unknown number' });
+        if (!a) return json(res, 404, { error: 'الرقم ده مش معروف' });
         try { await a.requestCode(b.number); } catch (e) { return json(res, 400, { error: e.message }); }
         return json(res, 200, {});
       }
-      case '/api/account/reset': { const a = manager.accounts.get(b.label); if (!a || a.status !== 'logged-out') return json(res, 400, { error: 'only a logged-out number can be reset' }); await a.reset(); return json(res, 200, {}); }
+      case '/api/account/reset': { const a = manager.accounts.get(b.label); if (!a || a.status !== 'logged-out') return json(res, 400, { error: 'الرقم ده لسه متصل، مفيش داعي تعيد الربط' }); await a.reset(); return json(res, 200, {}); }
       case '/api/account': {
         const a = manager.accounts.get(b.label);
-        if (!a) return json(res, 404, { error: 'unknown number' });
+        if (!a) return json(res, 404, { error: 'الرقم ده مش معروف' });
         const name = str(b.name, 30).trim();
-        if (!name) return json(res, 400, { error: 'name is empty' });
-        for (const o of manager.accounts.values()) if (o.label !== a.label && nameOf(o.label).toLowerCase() === name.toLowerCase()) return json(res, 400, { error: 'another number already has that name' });
+        if (!name) return json(res, 400, { error: 'الاسم فاضي' });
+        for (const o of manager.accounts.values()) if (o.label !== a.label && nameOf(o.label).toLowerCase() === name.toLowerCase()) return json(res, 400, { error: 'فيه رقم تاني بنفس الاسم' });
         const cap = Math.round(Number(b.cap));
-        if (!Number.isFinite(cap) || cap < 0 || cap > 500) return json(res, 400, { error: 'cap must be 0 to 500' });
+        if (!Number.isFinite(cap) || cap < 0 || cap > 500) return json(res, 400, { error: 'الحد اليومي لازم يبقى من 0 لـ 500' });
         store.setSettings({ accountNames: { ...store.settings.accountNames, [a.label]: name }, caps: { ...store.settings.caps, [a.label]: cap } });
         return json(res, 200, {});
       }
       case '/api/project': {
         const name = str(b.name, 80).trim();
-        if (!name) return json(res, 400, { error: 'offer name is empty' });
+        if (!name) return json(res, 400, { error: 'اسم العرض فاضي' });
         const patch = { price: str(b.price, 200), location: str(b.location, 200), deadline: str(b.deadline, 200), details: str(b.details, 3000), phrasing: str(b.phrasing, 1500) };
         const existing = b.id ? store.getProject(b.id) : null;
         const clash = store.findExact(name);
-        if (clash && (!existing || clash.id !== existing.id)) return json(res, 400, { error: 'an offer with that name already exists' });
+        if (clash && (!existing || clash.id !== existing.id)) return json(res, 400, { error: 'فيه عرض بنفس الاسم' });
         if (existing) { if (existing.name !== name) store.renameProject(existing.id, name); store.upsertProject(name, patch); } else store.upsertProject(name, patch);
         return json(res, 200, {});
       }
-      case '/api/project/delete': { const p = store.getProject(b.id); if (!p) return json(res, 404, { error: 'not found' }); store.deleteProject(p.id); return json(res, 200, {}); }
+      case '/api/project/delete': { const p = store.getProject(b.id); if (!p) return json(res, 404, { error: 'مش موجود' }); store.deleteProject(p.id); return json(res, 200, {}); }
       case '/api/project/image': {
         const p = store.getProject(b.id);
-        if (!p) return json(res, 404, { error: 'not found' });
-        if (!OK_IMG.has(b.mime)) return json(res, 400, { error: 'only jpg, png, webp or gif' });
-        if (p.images.length >= 10) return json(res, 400, { error: 'at most 10 images per offer' });
+        if (!p) return json(res, 404, { error: 'مش موجود' });
+        if (!OK_IMG.has(b.mime)) return json(res, 400, { error: 'الصور المسموحة: jpg أو png أو webp أو gif بس' });
+        if (p.images.length >= 10) return json(res, 400, { error: 'أقصى عدد صور للعرض ١٠' });
         const buf = Buffer.from(String(b.data || ''), 'base64');
-        if (!buf.length || buf.length > 5_000_000) return json(res, 400, { error: 'image must be under 5 MB' });
+        if (!buf.length || buf.length > 5_000_000) return json(res, 400, { error: 'الصورة لازم تبقى أقل من 5 ميجا' });
         store.addImage(p.id, buf, b.mime);
         return json(res, 200, {});
       }
       case '/api/project/image/remove': return json(res, store.removeImage(String(b.id), String(b.file)) ? 200 : 404, {});
-      default: return json(res, 404, { error: 'not found' });
+      default: return json(res, 404, { error: 'مش موجود' });
     }
   }
 
@@ -120,11 +125,11 @@ export function startDashboard({ config, manager, store, sender, engine, account
         const tok = u.searchParams.get('t') || '';
         if (config.qrToken && !same(tok, config.qrToken)) { res.writeHead(404).end('not found'); return; }
         fails = fails.filter((x) => now() - x < 600000);
-        if (fails.length >= 5) { res.writeHead(429, { 'content-type': 'text/html; charset=utf-8' }).end(loginPage(tok, 'Too many wrong passwords. Wait 10 minutes.')); return; }
+        if (fails.length >= 5) { res.writeHead(429, { 'content-type': 'text/html; charset=utf-8' }).end(loginPage(tok, 'جربت كلمة السر غلط كتير. استنى 10 دقايق.')); return; }
         const pw = new URLSearchParams(await readBody(req, 2000)).get('password') || '';
         if (!config.dashboardPassword || !same(pw, config.dashboardPassword)) {
           fails.push(now());
-          res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(loginPage(tok, 'Wrong password.')); return;
+          res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(loginPage(tok, 'كلمة السر غلط.')); return;
         }
         fails = [];
         const sid = crypto.randomBytes(24).toString('hex');

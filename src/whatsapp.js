@@ -18,6 +18,8 @@ export function createManager({ config, log = console }) {
       this.number = '';
       this.qr = '';
       this.pairingCode = '';
+      this.codeAt = 0;
+      this.codeTries = [];
       this.sock = null;
       this.jidCache = new Map();
       this.dir = path.join(config.dataDir, 'auth', label);
@@ -38,11 +40,11 @@ export function createManager({ config, log = console }) {
           qrcodeTerminal.generate(qr, { small: true });
           const pn = config.pairing[this.label];
           if (pn && !state.creds.registered && !this.pairingCode) {
-            try { this.pairingCode = await sock.requestPairingCode(pn); log.info?.(`[${this.label}] pairing code: ${this.pairingCode} (WhatsApp > Linked devices > Link with phone number)`); } catch (e) { log.error?.('pairing code failed', e.message); }
+            try { this.pairingCode = await sock.requestPairingCode(pn); this.codeAt = Date.now(); log.info?.(`[${this.label}] pairing code: ${this.pairingCode} (WhatsApp > Linked devices > Link with phone number)`); } catch (e) { log.error?.('pairing code failed', e.message); }
           }
         }
         if (connection === 'open') {
-          this.status = 'connected'; this.qr = ''; this.pairingCode = '';
+          this.status = 'connected'; this.qr = ''; this.pairingCode = ''; this.codeAt = 0;
           this.number = userPart(sock.user?.id);
           log.info?.(`[${this.label}] connected as +${this.number}`);
         }
@@ -59,10 +61,22 @@ export function createManager({ config, log = console }) {
         }
       });
     }
+    activeCode() { return this.pairingCode && Date.now() - this.codeAt < 120000 ? this.pairingCode : ''; }
+    async requestCode(number) {
+      const n = String(number || '').replace(/\D/g, '');
+      if (n.length < 8 || n.length > 15) throw new Error('اكتب رقم الموبايل بالكود الدولي، مثلاً 201001234567');
+      if (this.status !== 'waiting-for-scan' || !this.sock) throw new Error('الرقم ده مش جاهز للربط دلوقتي. استنى ثواني وجرب تاني.');
+      const t0 = Date.now();
+      this.codeTries = this.codeTries.filter((x) => t0 - x < 600000);
+      if (this.codeTries.length >= 3) throw new Error('طلبت أكواد كتير. استنى 10 دقايق وجرب تاني.');
+      this.codeTries.push(t0);
+      try { this.pairingCode = await this.sock.requestPairingCode(n); this.codeAt = Date.now(); }
+      catch (e) { log.error?.('pairing code failed', e.message); throw new Error('واتساب مرضيش يطلع كود. جرب تاني بعد شوية.'); }
+    }
     selfJid() { return this.sock?.user?.id ? userPart(this.sock.user.id) + '@s.whatsapp.net' : null; }
     async reset() { try { this.sock?.end?.(undefined); } catch {} fs.rmSync(this.dir, { recursive: true, force: true }); this.status = 'connecting'; this.number = ''; this.qr = ''; this.pairingCode = ''; this.sock = null; await this.start(); }
     async exists(number) {
-      if (this.status !== 'connected') throw new Error(`${this.label} is not connected`);
+      if (this.status !== 'connected') throw new Error('الرقم مش متصل');
       const r = await this.sock.onWhatsApp(number);
       const hit = r?.[0];
       if (!hit?.exists) return false;
@@ -71,7 +85,7 @@ export function createManager({ config, log = console }) {
     }
     async sendOffer(number, text, images) {
       const jid = this.jidCache.get(number);
-      if (!jid) throw new Error('number was not verified on WhatsApp first');
+      if (!jid) throw new Error('الرقم ده مش على واتساب');
       await this.sock.sendPresenceUpdate('composing', jid);
       await sleep(Math.min(6000, 1200 + text.length * 25 + Math.random() * 1500));
       await this.sock.sendPresenceUpdate('paused', jid);

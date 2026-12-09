@@ -3,6 +3,7 @@ import { createStore } from './store.js';
 import { createSender } from './sender.js';
 import { createWriter } from './writer.js';
 import { createLLM } from './llm.js';
+import { createBrain } from './brain.js';
 import { createEngine } from './engine.js';
 import { createManager } from './whatsapp.js';
 import { startDashboard } from './dashboard.js';
@@ -33,13 +34,14 @@ const names = () => store.settings.accountNames || {};
 const accounts = { list: () => manager.list().map((a) => ({ ...a, name: names()[a.label] || a.label })) };
 const engine = createEngine({ store, sender, accounts, config, writer, llm, onError: (e) => log.error('AI error, falling back:', e.message) });
 
+const brain = llm ? createBrain({ llm, store, engine, accounts: () => accounts.list(), onError: (e) => log.error('AI error:', e.message) }) : null;
 let serial = Promise.resolve();
 const chat = (text, mode) => {
-  const run = serial.then(() => (mode === 'confirm' ? engine.confirm() : mode === 'cancel' ? engine.cancel() : engine.handle(text)));
+  const run = serial.then(() => (mode === 'confirm' ? engine.confirm() : mode === 'cancel' ? engine.cancel() : (async () => (brain && (await brain.handle(text))) || engine.handle(text))()));
   serial = run.catch(() => {});
   return run;
 };
-startDashboard({ config, manager, store, sender, engine, notices, log, chat });
+startDashboard({ config, manager, store, sender, engine, notices, log, chat, brain });
 await manager.startAll();
 if (sync) sync.start(async (text) => notice(text));
 const stop = async () => { log.info('shutting down'); await manager.stopAll(); if (sync) await sync.save(true).catch((e) => log.error(e.message)); process.exit(0); };

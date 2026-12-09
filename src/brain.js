@@ -1,0 +1,188 @@
+// The chat brain. Two jobs the old command parser could not do well:
+//  1) copywriting: turn messy project details into three genuinely different client messages;
+//  2) understanding what he means and asking ONE short question when it cannot tell.
+// Everything that actually sends stays in the deterministic engine (number from regex, confirmation card).
+import { extractPhones } from './text.js';
+
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const west = (s) => String(s || '').replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d)).replace(/[٫]/g, '.').replace(/[٬،]/g, ',');
+// every number token (like 2.5, 15, 4000000) that appears in a text, thousands commas removed
+export const numTokens = (s) => (west(s).replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || []);
+
+const ANGLES = { direct: 'مباشرة وقصيرة', value: 'تبدأ بالقيمة', warm: 'دافية وشخصية' };
+
+export const COPY_SYSTEM = `إنت كاتب رسائل مبيعات واتساب لسمسار عقاري مصري. صاحب الشغل هيديك تفاصيل مشروع (مكتوبة بسرعة وممكن تبقى مش مرتبة) وإنت تكتب الرسالة اللي هيبعتها لعميل.
+
+الأهم: أي اسم (اسم مطور، اسم مشروع، اسم نادي أو منطقة)، أي سعر، تاريخ، مساحة أو نسبة لازم تتنسخ بالحرف من كلامه. لو الاسم مش موجود في كلامه ماتكتبهوش ولا تخمنه. الأحسن تسيبه.
+
+اكتب 3 نسخ مختلفة في الشكل والزاوية، مش نفس القايمة بترتيب تاني:
+1) direct: سطر بولد (المشروع والموقع)، وبعدين ٤ نقط بالكتير: أهم الأرقام (الأسعار، طريقة الدفع، الاستلام). كل نقطة حقيقة واحدة.
+2) value: تفتتح بفقرة من سطرين نثريين بتحكي أقوى ميزة حقيقية (مثلاً: مفيش شقق خالص، أو أول صف على النادي، أو المرحلة الأولى خلصت). وبعدها ٣ نقط بالكتير، من غير سطر موقع.
+3) warm: قصيرة ودافية. تبدأ بسبب إنك بتكلمه (مثلاً: "افتكرتك لما شفت..." أو "عندنا حاجة ممكن تهمك") مش بإسم المشروع. وبعدها ٣ نقط بالكتير.
+
+شكل الرسالة على واتساب (لازم يظهر منسق):
+- التحية "أهلاً بحضرتك" من غير اسم، وبعدها سطر فاضي.
+- بولد بالنجمة قبل وبعد السطر بالظبط من غير مسافة جوه النجوم: *مشروع كذا، أول صف على كذا*. ماتستخدمش ** ولا عناوين # ولا شرطة - ولا روابط.
+- النقط كل واحدة في سطر وتبدأ بـ "• ". السعر وطريقة الدفع كل واحد في سطره.
+- لو فيه عرض إطلاق أو ميزة خاصة، سطره لوحده بالبولد (ده الخطاف) وسطر فاضي قبله وسطر فاضي بعده. كل نقطة حقيقة واحدة بس، ماتدمجش حقيقتين في نقطة.
+- سطر فاضي قبل السؤال الأخير، والسؤال في سطر لوحده.
+- طول الرسالة كلها من ٩٠ لـ ١٣٠ كلمة. مش أكتر.
+- إيموجي واحد بالكتير، في آخر سطر الخطاف أو آخر السؤال، ولو ينفع بس. مفيش إيموجي موبايل ولا رسم بياني.
+- السؤال الأخير زي ما إنسان بيسأل: "تحب أبعتلك البروشور والوحدات المتاحة؟" أو "أظبطلك معاينة الأسبوع ده؟". ممنوع الكلام الرسمي المتقعر.
+
+قواعد صارمة:
+- ماتغيرش رقم، ماتقرّبش، ماتجمعش ولا تطرح، وماتضيفش خصم أو ميزة ماتقالتش. لو قال "12.5 لـ 15.5 مليون" اكتبها زيها.
+- كلام مصري طبيعي ومحترم. ممنوع الكليشيهات: "فرصة ما تتعوضش"، "لقطة"، "الحق"، "نقدم لحضرتك"، وأي مبالغة.
+- لو السعر أو الموقع ناقص، ماتخترعوش: رجّع missing.
+
+رجّع JSON بس:
+{"project":"اسم المشروع زي ما قاله","record":{"location":"","price":"نطاق الأسعار زي ما اتقال","deadline":"التسليم أو آخر موعد زي ما اتقال","details":"أهم النقط في سطور قصيرة زي ما اتقالت"},"missing":[],"variants":[{"angle":"direct","text":""},{"angle":"value","text":""},{"angle":"warm","text":""}]}`;
+
+export const ROUTER_SYSTEM = `إنت العقل اللي بيفهم رسايل صاحب الشغل (سمسار عقاري مصري، بيكتب بالمصري والإنجليزي ومخلط) في لوحة تحكم بوت واتساب بتاعته. بيتكلم بكلمات زي: رقم، عرض، لستة أرقام، ابعت، من B&B، من My Business.
+أنهي إجراء عايزه؟ رجّع JSON واحد بس:
+{"action":"write|engine|ask|chat","question":"","reply":""}
+- write: بيديك تفاصيل مشروع أو بيطلب تكتبله رسالة/عرض/صياغة لعميل (حتى لو الكلام مش مرتب). ده الأهم.
+- engine: بيطلب إرسال لأرقام، أو بيتكلم عن عرض محفوظ، أو أمر زي السجل/الحالة/المشاريع/الإلغاء/التأكيد. أي حاجة فيها أرقام موبايل ورغبة في الإرسال.
+- ask: مش متأكد قصده إيه. اكتب في question سؤال واحد قصير ومحدد (مش "ممكن توضح؟").
+- chat: سلام أو سؤال عام. اكتب في reply رد قصير بالمصري.
+أمثلة من كلامه الحقيقي:
+"from B&B send the Murooj offer to these 50 numbers" => engine
+"from My Business take these five numbers and send them the Murooj offer" => engine
+"مشروع المروج التجمع الخامس شقق 120 متر بسعر 2 مليون استلام فوري والتشطيب سوبر لوكس" => write
+"اكتبلي رسالة لعميل عن شقة في الشيخ زايد 3 غرف" => write
+"السجل" => engine
+عرض بدون مكان أو سعر مش لازم تسأل عليه، الكاتب هو اللي بيسأل.`;
+
+const CMD = /^(?:السجل|الحاله|الحالة|المشاريع|العروض|الغاء|إلغاء|الغي|ألغي|اكد|أكد|تمام|ايوه|أيوه|اه|لا|وقف|مساعده|مساعدة|status|log|help|cancel|confirm|stop|yes|no|ok)\s*[.!؟]*$/i;
+const looksPick = (t) => {
+  const s = west(t).trim();
+  const m = /^(?:(?:اختار|خد|عايز|هاخد|ده|دي|النسخة|نسخة|رقم)\s*)*(?:(?:ال)?(1|2|3|اول|أول|تاني|ثاني|تالت|ثالث)(?:\s*(?:ده|دي|دا|بس))?)\s*[.!؟]*$/i.exec(s);
+  if (!m) return 0;
+  return { '1': 1, اول: 1, أول: 1, '2': 2, تاني: 2, ثاني: 2, '3': 3, تالت: 3, ثالث: 3 }[m[1]] || 0;
+};
+const looksMore = (t) => /(اكتب(ها|هم)?\s*(تاني|تانيه|من جديد)|غيرهم|نسخ\s*(تانية|جديدة)|مش\s*عاجب|تاني\b|مرة\s*تانية|جرب\s*غيرها)/.test(t) && t.length < 80;
+
+const fold2 = (x) => String(x || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s+/g, ' ').toLowerCase();
+const STIFF = /تناسب حضرتك|للموقع المعاينة|نتشرف|يسعدنا|فرصة ما تتعوض|لقطة|الحق /;
+const NAME_AFTER = /(?:شركة|مجموعة|المطور|مطور|كمبوند|مشروع|نادي|منطقة|حي)\s+([^\s•*:،,.؟?!\n]+)/g;
+export function validateVariants(variants, sourceText) {
+  const allowed = new Set(numTokens(sourceText));
+  const src = fold2(sourceText);
+  const out = [];
+  for (const v of variants) {
+    const text = String(v?.text || '').trim();
+    if (text.length < 60 || text.length > 1000) continue;
+    if (/https?:\/\//i.test(text) || /^\s*[-#]/m.test(text) || /\*\*/.test(text)) continue;
+    if ((text.match(/\*/g) || []).length % 2) continue;
+    if (/\*\s|\s\*(?=\s|$)/.test(text.replace(/\*[^*\n]+\*/g, ''))) continue;
+    if (STIFF.test(text)) continue;
+    if (/[^\n]\n\*/.test(text)) continue; // the bold hook line needs a blank line before it
+    const words = text.replace(/[*•]/g, ' ').split(/\s+/).filter(Boolean).length;
+    if (words > 150) continue;
+    if ((text.match(/^•/gm) || []).length > 4) continue;
+    const emojis = text.match(/\p{Extended_Pictographic}/gu) || [];
+    if (emojis.length > 1 || /[📱📲📊📈📉☎📞💻]/u.test(text)) continue;
+    if (emojis.length === 1 && !/\p{Extended_Pictographic}\uFE0F?\s*(\n|$)/u.test(text)) continue; // only at the end of a line
+    if (numTokens(text).some((n) => !allowed.has(n))) continue;
+    // every named thing must come from his text
+    let bad = false;
+    for (const m of text.matchAll(NAME_AFTER)) { const w = fold2(m[1].replace(/^ال/, '')); if (w.length > 2 && !src.includes(w)) bad = true; }
+    for (const w of text.match(/[A-Za-z][A-Za-z&]{2,}/g) || []) if (!src.includes(w.toLowerCase())) bad = true;
+    if (bad) continue;
+    out.push({ angle: ANGLES[v.angle] ? v.angle : 'direct', text });
+  }
+  return out;
+}
+
+export function createBrain({ llm, store, engine, accounts, models, onError = () => {} }) {
+  let st = null; // { kind: 'variants'|'need'|'name', source, project, variants, picked }
+  const ask = (o) => llm.ask({ models, ...o });
+  const parse = (txt) => { const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON'); return JSON.parse(m[0]); };
+  const oneLineFail = (e) => `الـAI مردش دلوقتي (${String(e.message).includes('timeout') ? 'اتأخر' : 'مشغول'}). جرب تبعت تاني بعد دقيقة، ولو لسه مردش قولي.`;
+
+  async function write(source, instruction = '', skipMissing = false) {
+    const user = JSON.stringify({ تفاصيل_المشروع: source, تعديل_مطلوب: instruction || undefined, ملاحظة: skipMissing ? 'صاحب الشغل قال كمّل من غير التفصيلة الناقصة، ماتسألش عليها.' : undefined });
+    let lastBad = 0;
+    for (let i = 0; i < 2; i++) {
+      let j;
+      try { j = parse((await ask({ system: COPY_SYSTEM, user, temperature: 0.9, effort: 'low' })).text); } catch (e) { onError(e); return [oneLineFail(e)]; }
+      const miss = (Array.isArray(j.missing) ? j.missing.filter(Boolean) : []).map((x) => {
+        const k = String(x).toLowerCase();
+        if (/price|سعر|سعر/.test(k)) return 'السعر';
+        if (/location|site|موقع|مكان|area/.test(k)) return 'الموقع';
+        if (/project|name|مشروع|اسم/.test(k)) return 'اسم المشروع';
+        if (/payment|سداد|تقسيط/.test(k)) return 'طريقة السداد';
+        if (/date|deadline|تسليم|استلام/.test(k)) return 'ميعاد الاستلام';
+        return 'تفصيلة مهمة';
+      });
+      if (miss.length && !skipMissing) {
+        st = { kind: 'need', source, project: String(j.project || '') };
+        return [`ناقصني ${[...new Set(miss)].slice(0, 2).join(' و')} عشان أكتب الرسالة. ابعتهولي، ولو مش هتحطه قول "كمّل من غيره".`];
+      }
+      const vs = validateVariants(Array.isArray(j.variants) ? j.variants : [], source + ' ' + instruction);
+      if (vs.length >= 2) {
+        st = { kind: 'variants', source, project: String(j.project || '').slice(0, 80), variants: vs, picked: null, record: j.record || {} };
+        return [`كتبتلك ${vs.length} نسخ بزوايا مختلفة. اختار واحدة (أو عدّلها بإيدك)، أو قولي «اكتب تاني».`];
+      }
+      lastBad++;
+    }
+    return ['الـAI كتب نسخ فيها أرقام مش من كلامك فرفضتها بدل ما أبعتلك حاجة غلط. جرب «اكتب تاني» أو ابعت التفاصيل بأرقامها واضحة.'];
+  }
+
+  async function pick(n, editedText) {
+    if (!st?.variants) return ['مفيش نسخ قدامي دلوقتي. ابعتلي تفاصيل المشروع الأول.'];
+    const v = st.variants[n - 1];
+    const text = String(editedText || v?.text || '').trim();
+    if (!text) return ['النسخة دي مش موجودة. اختار 1 أو 2 أو 3.'];
+    if (text.length > 1000) return ['النص طويل أوي على واتساب. قصّره شوية (أقل من 1000 حرف).'];
+    st.picked = text;
+    const name = st.project || '';
+    if (!name) { st.kind = 'name'; return ['تمام. اسم العرض إيه عشان أحفظه؟'];}
+    return savePicked(name);
+  }
+  function savePicked(name) {
+    const text = st.picked;
+    const allowed = new Set(numTokens(st.source));
+    const safe = (v) => { const x = String(v || '').slice(0, 300); return numTokens(x).every((n) => allowed.has(n)) ? x : ''; };
+    const r = st.record || {};
+    store.upsertProject(name, { phrasing: text, details: safe(r.details) || st.source.slice(0, 1500), price: safe(r.price), location: safe(r.location), deadline: safe(r.deadline) });
+    st = null;
+    return [`اتحفظ عرض «${name}» بالنص اللي اخترته. هيتبعت زي ما هو ومعاه صور العرض. عايز تبعته؟ قولي من أنهي رقم ولمين.`];
+  }
+
+  const ctxOf = () => ({ numbers: accounts().map((a) => a.name), offers: store.projects().map((p) => p.name), variantsWaiting: st?.kind === 'variants' });
+
+  async function handle(text) {
+    const t = String(text || '').trim();
+    if (!t || !llm) return null;
+    if (st?.kind === 'name') { const nm = t.slice(0, 60); return savePicked(nm); }
+    if (st?.kind === 'variants') {
+      const n = looksPick(t); if (n) return pick(n);
+      if (looksMore(t)) return write(st.source, 'اكتب نسخ مختلفة تماماً عن اللي فاتت، بزوايا وافتتاحيات جديدة.');
+    }
+    if (st?.kind === 'need') {
+      const skip = /(كمل|كمّل)\s*(من\s*)?غير/.test(t);
+      const src = skip ? st.source : st.source + '\n' + t;
+      return write(src, '', skip);
+    }
+    if (engine.session) return null; // a send is in progress: the engine handles answers
+    const { numbers } = extractPhones(t);
+    if (numbers.length) return null;
+    if (CMD.test(t)) return null; // plain commands (السجل, الحالة, ...) go straight to the engine
+    let r;
+    try { r = parse((await ask({ system: ROUTER_SYSTEM, user: JSON.stringify({ message: t, ...ctxOf() }), temperature: 0, effort: 'low', timeoutMs: 30000 })).text); }
+    catch (e) { onError(e); return t.length > 60 ? [oneLineFail(e)] : null; }
+    if (r.action === 'write') { const note = st?.kind === 'variants' ? t : t; return write(st?.kind === 'variants' ? st.source + '\n' + note : t); }
+    if (r.action === 'ask' && r.question) return [String(r.question).slice(0, 240)];
+    if (r.action === 'chat' && r.reply) return [String(r.reply).slice(0, 400)];
+    return null;
+  }
+
+  return {
+    handle,
+    pick: (n, edited) => pick(n, edited),
+    more: () => (st?.source ? write(st.source, 'اكتب نسخ مختلفة تماماً عن اللي فاتت، بزوايا وافتتاحيات جديدة.') : ['مفيش حاجة أكتبها تاني. ابعتلي التفاصيل الأول.']),
+    view: () => (st?.kind === 'variants' ? { project: st.project, items: st.variants.map((v, i) => ({ n: i + 1, angle: v.angle, label: ANGLES[v.angle], text: v.text })) } : null),
+    clear: () => { st = null; },
+  };
+}

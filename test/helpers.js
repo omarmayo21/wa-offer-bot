@@ -9,7 +9,7 @@ import { createEngine } from '../src/engine.js';
 
 export function rig({ env = {}, llm = null, accountsInfo } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wabot-'));
-  const config = loadConfig({ DATA_DIR: dir, ACCOUNTS: 'main,second', DAILY_CAP: '10', ...env });
+  const config = loadConfig({ DATA_DIR: dir, ACCOUNTS: 'main,second', DAILY_CAP: '10', UI_LANG: 'auto', ...env });
   const store = createStore(config);
   const sent = []; const notes = [];
   const infos = accountsInfo || [{ label: 'main', status: 'connected', number: '201000000001' }, { label: 'second', status: 'connected', number: '201000000002' }];

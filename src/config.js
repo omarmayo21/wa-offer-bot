@@ -9,6 +9,20 @@ function loadDotEnv(file) {
   }
 }
 
+// Providers, in priority order. Each one is just a base URL, a key and a model list:
+// adding a new OpenAI-compatible service is one env var, not new code.
+const GROQ_MODELS = 'qwen/qwen3.8-27b,openai/gpt-oss-120b';
+const GEMINI_MODELS = 'gemini-3-flash-preview,gemini-3.6-flash,gemini-3.5-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite';
+function buildLLM(env, num) {
+  const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const providers = [];
+  if (env.GROQ_API_KEY) providers.push({ name: 'groq', baseUrl: 'https://api.groq.com/openai/v1', apiKey: env.GROQ_API_KEY, models: list(env.GROQ_MODELS).length ? list(env.GROQ_MODELS) : list(GROQ_MODELS) });
+  if (env.GEMINI_API_KEY) providers.push({ name: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: env.GEMINI_API_KEY, models: list(env.CHAT_MODELS).length ? list(env.CHAT_MODELS) : list(GEMINI_MODELS) });
+  if (env.LLM_API_KEY) providers.push({ name: 'openai-compatible', baseUrl: (env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''), apiKey: env.LLM_API_KEY, models: [env.LLM_MODEL || 'gpt-5-mini'] });
+  const first = providers[0];
+  return { providers, provider: first ? first.name : 'none', model: first ? first.models[0] : '', timeoutMs: num('LLM_TIMEOUT_S', 20) * 1000, totalMs: num('LLM_TOTAL_S', 45) * 1000 };
+}
+
 export function loadConfig(env = process.env) {
   const num = (k, d) => (env[k] !== undefined && env[k] !== '' && !Number.isNaN(Number(env[k])) ? Number(env[k]) : d);
   const labels = (env.ACCOUNTS || 'main').split(',').map((s) => s.trim()).filter(Boolean);
@@ -30,6 +44,7 @@ export function loadConfig(env = process.env) {
     dryDelayMs: [1000, 3000],
     maxPerRequest: num('MAX_PER_REQUEST', 200),
     timezone: env.TIMEZONE || 'Africa/Cairo',
+    fixedLang: env.UI_LANG === 'auto' ? '' : 'ar',
     dryRunDefault: (env.DRY_RUN_DEFAULT ?? 'true').toLowerCase() !== 'false',
     qrHost: env.QR_HOST || '127.0.0.1',
     qrPort: num('PORT', num('QR_PORT', 3000)),
@@ -41,21 +56,7 @@ export function loadConfig(env = process.env) {
     inDocker: env.IN_DOCKER === '1',
     pairing,
     logLevel: env.LOG_LEVEL || 'warn',
-    llm: env.GEMINI_API_KEY
-      ? {
-          provider: 'gemini',
-          apiKey: env.GEMINI_API_KEY,
-          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-          model: env.GEMINI_MODEL || 'gemini-3.8-flash',
-          timeoutMs: num('LLM_TIMEOUT_S', 15) * 1000,
-        }
-      : {
-          provider: 'openai-compatible',
-          apiKey: env.LLM_API_KEY || '',
-          baseUrl: (env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''),
-          model: env.LLM_MODEL || 'gpt-5-mini',
-          timeoutMs: num('LLM_TIMEOUT_S', 15) * 1000,
-        },
+    llm: buildLLM(env, num),
   };
 }
 export const loadEnvFile = () => loadDotEnv(path.resolve('.env'));

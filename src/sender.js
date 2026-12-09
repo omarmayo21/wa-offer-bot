@@ -62,13 +62,13 @@ export function createSender({ store, config, transport, notify = () => {}, slee
         return;
       }
       if (api.usedToday(label) >= api.cap(label)) {
-        store.appendLog({ ...base, status: 'skipped', error: 'daily cap reached' });
-        notify(`⛔ ${label}: daily cap (${api.cap(label)}) reached, did not send to +${job.number}.`);
+        store.appendLog({ ...base, status: 'skipped', error: 'وصل للحد اليومي' });
+        notify(`⛔ ${label}: وصلت للحد اليومي (${api.cap(label)}) ومبعتش لـ +${job.number}.`);
         return;
       }
       try {
         const exists = await transport.exists(label, job.number);
-        if (!exists) throw new Error('number is not on WhatsApp');
+        if (!exists) throw new Error('الرقم ده مش على واتساب');
         await transport.sendOffer(label, job.number, job.text, job.images);
         store.appendLog({ ...base, status: 'sent' });
         notify(job.lang === 'en'
@@ -76,7 +76,7 @@ export function createSender({ store, config, transport, notify = () => {}, slee
           : `✅ اتبعت من ${label} إلى +${job.number}${job.name ? ' (' + job.name + ')' : ''} (${api.usedToday(label)}/${api.cap(label)} النهارده)`);
       } catch (e) {
         store.appendLog({ ...base, status: 'failed', error: String(e.message || e) });
-        notify(`⚠️ ${label}: failed to send to +${job.number}: ${e.message || e}`);
+        notify(`⚠️ ${label}: فشل الإرسال لـ +${job.number}: ${e.message || e}`);
       }
     },
   };
